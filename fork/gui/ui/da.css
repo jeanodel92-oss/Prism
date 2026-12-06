@@ -59,8 +59,14 @@
 	transition: opacity 1.2s var(--settle);
 }
 
+/* It stays lit while the agent works. In the window it no longer breathes: the
+   light lies under every pane of glass, so each frame of the breath blurred the whole window again (~8 % of a core while
+   a reply is written). The phone app keeps the breath. */
 body[data-working="true"] .backdrop-glow {
 	opacity: 1;
+}
+
+:root[data-device="phone"] body[data-working="true"] .backdrop-glow {
 	animation: breathe 5s ease-in-out infinite;
 }
 

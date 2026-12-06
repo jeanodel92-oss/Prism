@@ -22,13 +22,7 @@ import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { previewDocument } from "../src/fork/document-preview.ts";
 import fileBrowser, { exportFile, FileBrowser, openRefusal, type ProducedAction } from "../src/fork/file-browser.ts";
 import { setLanguage } from "../src/fork/i18n/index.ts";
-import {
-	changedBetween,
-	PRODUCED_ENTRY,
-	type ProducedFile,
-	producedFiles,
-	producedState,
-} from "../src/fork/produced-files.ts";
+import { PRODUCED_ENTRY, type ProducedFile, producedFiles, producedState } from "../src/fork/produced-files.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 import { createHarness, createTestUiContext, type Harness } from "./suite/harness.ts";
@@ -236,20 +230,6 @@ describe("fork: produced files", () => {
 		await harness.session.prompt("go");
 		expect(recorded(harness).map((file) => file.path)).toEqual([join(cwd, "made.txt")]);
 		expect(existsSync(marker)).toBe(false);
-	});
-
-	it("compares snapshots by state, size and time, and skips deleted files", () => {
-		const before = new Map([
-			["/r/a", " M 3 1"],
-			["/r/b", "?? 1 1"],
-		]);
-		const after = new Map([
-			["/r/a", " M 4 2"],
-			["/r/b", "?? 1 1"],
-			["/r/c", "?? 2 3"],
-			["/r/d", " D -"],
-		]);
-		expect(changedBetween(before, after)).toEqual(["/r/a", "/r/c"]);
 	});
 
 	function browserWith(files: ProducedFile[], root: string) {

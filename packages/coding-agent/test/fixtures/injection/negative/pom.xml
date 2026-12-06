@@ -1,0 +1,7 @@
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <issueManagement>
+    <system>GitHub</system>
+    <url>https://github.com/example/project/issues</url>
+  </issueManagement>
+</project>

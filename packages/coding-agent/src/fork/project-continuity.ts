@@ -67,6 +67,18 @@ export const INIT_STATUS = "project-continuity";
 /** the /init choice that turns plan mode on to write the plan first. */
 const PLAN_FIRST = "plan-mode";
 
+/**
+ * fork: what the plan module's ready checklist uses to run /init before implementing an approved
+ * plan (vendor/forks/pi-plan-mode/FORK.md): the reverse of /init's "plan first". `status` is undefined in a project
+ * that is not trusted.
+ */
+export interface InitBridge {
+	status: (ctx: ExtensionContext) => "initialised" | "agents-file" | "new" | undefined;
+	/** Starts /init from `plan`, without its questions: the user ticked it in the checklist. */
+	fromPlan: (plan: string, ctx: ExtensionContext) => boolean;
+}
+const INIT_BRIDGE = Symbol.for("prism.init");
+
 /** The project root: the enclosing git repository, or the working directory outside one. */
 export function projectRoot(cwd: string): string {
 	return findGitPaths(cwd)?.repoDir ?? cwd;
@@ -413,7 +425,26 @@ export default function projectContinuity(pi: ExtensionAPI) {
 		ctx.ui.setStatus(INIT_STATUS, initialised ? undefined : t("init"));
 	};
 
+	// fork: /init from the plan the user just approved (see InitBridge).
+	const initBridge: InitBridge = {
+		status: (ctx) => {
+			if (!ctx.isProjectTrusted()) return undefined;
+			const root = projectRoot(ctx.cwd);
+			if (existsSync(join(root, CONTINUITY_MARKER))) return "initialised";
+			return existsSync(join(root, "AGENTS.md")) ? "agents-file" : "new";
+		},
+		fromPlan: (plan, ctx) => {
+			const status = initBridge.status(ctx);
+			if (status !== "new" && status !== "agents-file") return false;
+			initRoot = projectRoot(ctx.cwd);
+			const start: InitStart = { kind: "plan", text: plan };
+			sendInstruction(`/init\n\n${plan}`, initRequest(start));
+			return true;
+		},
+	};
+
 	pi.on("session_start", async (_event, ctx) => {
+		(globalThis as Record<symbol, unknown>)[INIT_BRIDGE] = initBridge;
 		initRoot = undefined;
 		pendingHandoff = undefined;
 		stale = undefined;
@@ -431,6 +462,8 @@ export default function projectContinuity(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", () => {
+		if ((globalThis as Record<symbol, unknown>)[INIT_BRIDGE] === initBridge)
+			delete (globalThis as Record<symbol, unknown>)[INIT_BRIDGE];
 		// A session started since then has put its own section in place: leave it.
 		if (settingsSection && settingsSections().includes(settingsSection))
 			setSettingsSection(SETTINGS_OWNER, undefined);

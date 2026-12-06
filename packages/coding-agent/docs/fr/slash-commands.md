@@ -55,7 +55,7 @@ Certaines commandes appartiennent à un module intégré : elles n’existent qu
 
 | Commande | Description |
 |---|---|
-| `/undo` | Annuler les modifications de fichiers du dernier tour du modèle. Les modifications faites par une commande shell ne sont pas suivies |
+| `/undo` | Annuler les modifications de fichiers du dernier tour du modèle, y compris celles des commandes shell. Dans un dépôt Git seulement, et pas les fichiers que Git ignore ; hors de Git, `/files` liste ce que les commandes ont modifié mais `/undo` ne peut pas le restaurer (réglage `commandChanges`) |
 | `/checkpoints` | Lister les points de restauration des fichiers et revenir à l’un d’eux |
 | `/bg` | Voir et gérer les tâches de fond (`Alt+J`) |
 | `/bg-clear` | Oublier les tâches de fond terminées |

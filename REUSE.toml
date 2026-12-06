@@ -253,7 +253,6 @@ path = [
 	"packages/ai/src/utils/uuid.ts",
 	"packages/ai/src/utils/validation.ts",
 	"packages/ai/test/abort.test.ts",
-	"packages/ai/test/anthropic-adaptive-thinking-models.test.ts",
 	"packages/ai/test/anthropic-auth-token.test.ts",
 	"packages/ai/test/anthropic-cache-write-1h-cost.test.ts",
 	"packages/ai/test/anthropic-eager-tool-input-compat.test.ts",

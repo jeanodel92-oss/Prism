@@ -39,7 +39,7 @@ const TRI = new Set(["yes", "no", "unknown"]);
 const EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "none"]);
 
 function expectWellFormed(server: DetectedServer, ids: string[], label: string) {
-	expect(["llama.cpp", "ollama", "lmstudio", "generic"], label).toContain(server.kind);
+	expect(["llama.cpp", "ollama", "lmstudio", "vLLM", "generic"], label).toContain(server.kind);
 	expect(
 		server.models.map((model) => model.id),
 		label,

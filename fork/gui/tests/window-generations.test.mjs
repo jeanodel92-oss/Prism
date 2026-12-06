@@ -200,7 +200,7 @@ test("the scene keeps one animation loop when it is shown again before its stopp
 		const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle() {} } };
 		container.querySelector = (selector) => (selector === ".prism-scene" ? art : selector === ".eclipse-scene" ? null : canvas);
 		globalThis.window = { innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, PrismOptics: { create: () => 1 } };
-		globalThis.document = { hidden: false, documentElement: { dataset: { appearance: "dark" } }, addEventListener() {} };
+		globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance: "dark" } }, addEventListener() {} };
 		globalThis.ResizeObserver = class {
 			observe() {}
 		};

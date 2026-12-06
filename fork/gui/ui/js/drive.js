@@ -9,6 +9,7 @@ const { invoke } = window.__TAURI__.core;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let sceneTrace = []; // samples of the last "scene-trace" step
+let driveSheet; // the "css" step's style sheet
 const log = (line) => invoke("drive_log", { line }).catch(() => {});
 
 function find(selector, text) {
@@ -559,6 +560,67 @@ export async function runDrive(app) {
 					await log(
 						`timed ${step.label ?? step.text ?? step.key} first=${first === undefined ? "never" : Math.round(first)} settled=${Math.round(settled - t0)} moved=${moved} removed=${removed} shrunk=${shrunk} jumped=${jumped} long=[${long}]`,
 					);
+					break;
+				}
+				case "css": {
+					// Adds a style sheet to the page (power measurements: what a rule costs while nothing happens).
+					// One sheet at a time: each step replaces the previous one, an empty text removes it. A constructed
+					// sheet: the window's policy (style-src 'self') ignores an inline <style>, so every rule this step
+					// added before 2026-11-27 had no effect.
+					driveSheet ??= new CSSStyleSheet();
+					driveSheet.replaceSync(step.text ?? "");
+					if (!document.adoptedStyleSheets.includes(driveSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, driveSheet];
+					break;
+				}
+				case "blur":
+					document.activeElement?.blur();
+					break;
+				case "animations": {
+					// What keeps the page drawing while nothing happens: running CSS animations and transitions, and
+					// whether the welcome scene runs.
+					const running = document.getAnimations().filter((a) => a.playState === "running");
+					const where = (node) =>
+						node ? `${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ""}.${[...node.classList].join(".")}` : "?";
+					const names = running.map((a) => `${a.animationName ?? a.transitionProperty ?? "?"}@${where(a.effect?.target)}`);
+					await log(
+						`animations running=${running.length} scene=${app.scene.running} vector=${app.scene.isVector} focus=${document.hasFocus()} ${names.join(" ")}`,
+					);
+					// Who asks for frames, over one second: the first frames of each caller's stack.
+					const frames = new Map();
+					const original = window.requestAnimationFrame;
+					window.requestAnimationFrame = (callback) => {
+						const caller = (new Error().stack ?? "").split("\n").slice(1, 4).join(" < ");
+						frames.set(caller, (frames.get(caller) ?? 0) + 1);
+						return original.call(window, callback);
+					};
+					// And timers and DOM changes over the same second.
+					const timers = new Map();
+					const originalTimeout = window.setTimeout;
+					window.setTimeout = (callback, ms, ...rest) => {
+						const caller = `${ms}ms ${(new Error().stack ?? "").split("\n").slice(1, 3).join(" < ")}`;
+						timers.set(caller, (timers.get(caller) ?? 0) + 1);
+						return originalTimeout.call(window, callback, ms, ...rest);
+					};
+					const changes = new Map();
+					const observer = new MutationObserver((records) => {
+						for (const record of records) {
+							const key = `${record.type}:${record.attributeName ?? ""}@${where(record.target.nodeType === 1 ? record.target : record.target.parentElement)}`;
+							changes.set(key, (changes.get(key) ?? 0) + 1);
+						}
+					});
+					observer.observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+					let scrolls = 0;
+					const onScroll = () => scrolls++;
+					document.addEventListener("scroll", onScroll, true);
+					await sleep(1000);
+					window.requestAnimationFrame = original;
+					window.setTimeout = originalTimeout;
+					observer.disconnect();
+					document.removeEventListener("scroll", onScroll, true);
+					for (const [caller, count] of frames) await log(`animations frames=${count} ${caller}`);
+					for (const [caller, count] of timers) await log(`animations timers=${count} ${caller}`);
+					for (const [key, count] of changes) await log(`animations dom=${count} ${key}`);
+					await log(`animations scroll-events=${scrolls}`);
 					break;
 				}
 				case "census": {

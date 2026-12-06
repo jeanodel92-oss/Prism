@@ -155,6 +155,38 @@ describe("fork: each model's page in /settings", () => {
 		expect(done).toHaveBeenCalledWith("current");
 	});
 
+	// fork: one row per thinking level, in place of typing them.
+	it("opens one row per thinking level and hides one", async () => {
+		const done = vi.fn();
+		const view = new ModelPage(deps, coder, {
+			advanced: () => false,
+			requestRender: vi.fn(),
+			done,
+			focus: "thinkingLevels",
+		});
+		await flush();
+		const lines = () => view.render(90).map(plain).join("\n");
+		view.handleInput(ENTER);
+		expect(lines()).toContain("Each level of the thinking menu");
+		expect(lines()).toMatch(/→ off +offered/);
+		for (let i = 0; i < 3; i++) view.handleInput(DOWN);
+		view.handleInput(ENTER);
+		expect(lines()).toMatch(/→ Offered +yes/);
+		view.handleInput(ENTER);
+		await vi.waitFor(() =>
+			expect(readModelCorrection(deps.modelsPath, "local", "coder-30b")).toEqual({
+				thinkingLevelMap: { medium: null },
+			}),
+		);
+		await vi.waitFor(() => expect(deps.reload).toHaveBeenCalled());
+		view.handleInput(ESC);
+		expect(lines()).toContain("Original levels");
+		view.handleInput(ESC);
+		expect(lines()).toContain("local/coder-30b");
+		view.handleInput(ESC);
+		expect(done).toHaveBeenCalledWith("current · 1 change");
+	});
+
 	it("removes every change of the model after a second Enter", async () => {
 		writeFileSync(
 			deps.modelsPath,
@@ -163,8 +195,9 @@ describe("fork: each model's page in /settings", () => {
 		await writeToolCalls(deps.capabilitiesFile, "local", "coder-30b", false);
 		const { view, lines, done } = page(false);
 		await flush();
-		// Name, Context, Max output, Images, Images from tools, Thinking, Thinking budget, Tool calls, then the removal.
-		for (let i = 0; i < 8; i++) view.handleInput(DOWN);
+		// Name, Context, Max output, Images, Images from tools, Thinking, Thinking levels, Thinking budget, Tool calls,
+		// then the removal.
+		for (let i = 0; i < 9; i++) view.handleInput(DOWN);
 		expect(lines().some((l) => l.startsWith("→ Remove my changes for this model"))).toBe(true);
 		view.handleInput(ENTER);
 		expect(lines().some((l) => l.includes("Enter again removes your changes, Esc keeps them"))).toBe(true);

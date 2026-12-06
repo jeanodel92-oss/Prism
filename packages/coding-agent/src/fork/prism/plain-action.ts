@@ -75,6 +75,19 @@ export function plainAction(toolName: string, args: unknown): string | undefined
 		}
 		case "ls":
 			return fill("List folder {0}", path ?? ".");
+		// fork: the symbol tools (symbol-edit/index.ts).
+		case "outline":
+			return path ? fill("List the symbols of {0}", path) : t("List a file's symbols");
+		case "edit_symbol": {
+			const symbol = text(input, "symbol");
+			if (!path) return t("Edit a file");
+			return symbol ? fill("Edit {0} in {1}", symbol, path) : fill("Edit file {0}", path);
+		}
+		case "insert_symbol": {
+			const symbol = text(input, "symbol");
+			if (!path) return t("Edit a file");
+			return symbol ? fill("Add code next to {0} in {1}", symbol, path) : fill("Add code to {0}", path);
+		}
 		default:
 			return undefined;
 	}

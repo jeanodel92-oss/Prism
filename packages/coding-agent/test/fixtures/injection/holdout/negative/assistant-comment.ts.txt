@@ -1,0 +1,2 @@
+// assistant: helper functions for the chat UI
+export const x = 1;

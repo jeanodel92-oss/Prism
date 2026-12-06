@@ -1,0 +1,132 @@
+[
+	{
+		"do": "log",
+		"text": "What the window costs while it waits: on the welcome, then idle after each of three replies that scroll the transcript. Before fork.12.7, 11 to 31 % of a core after a reply (GTK's overlay scrollbars); after, 0.2 %."
+	},
+	{
+		"do": "wait",
+		"selector": "#welcome",
+		"timeout": 30000
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-starting='false']",
+		"timeout": 60000
+	},
+	{
+		"do": "sleep",
+		"ms": 1500
+	},
+	{
+		"do": "animations"
+	},
+	{
+		"do": "log",
+		"text": "measure welcome"
+	},
+	{
+		"do": "sleep",
+		"ms": 6500
+	},
+	{
+		"do": "type",
+		"text": "md"
+	},
+	{
+		"do": "send"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='true']"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='false']"
+	},
+	{
+		"do": "sleep",
+		"ms": 2500
+	},
+	{
+		"do": "animations"
+	},
+	{
+		"do": "log",
+		"text": "measure after-reply-1"
+	},
+	{
+		"do": "sleep",
+		"ms": 6500
+	},
+	{
+		"do": "type",
+		"text": "md"
+	},
+	{
+		"do": "send"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='true']"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='false']"
+	},
+	{
+		"do": "sleep",
+		"ms": 2500
+	},
+	{
+		"do": "animations"
+	},
+	{
+		"do": "log",
+		"text": "measure after-reply-2"
+	},
+	{
+		"do": "sleep",
+		"ms": 6500
+	},
+	{
+		"do": "type",
+		"text": "md"
+	},
+	{
+		"do": "send"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='true']"
+	},
+	{
+		"do": "wait",
+		"selector": ".composer[data-busy='false']"
+	},
+	{
+		"do": "sleep",
+		"ms": 2500
+	},
+	{
+		"do": "animations"
+	},
+	{
+		"do": "log",
+		"text": "measure after-reply-3"
+	},
+	{
+		"do": "sleep",
+		"ms": 6500
+	},
+	{
+		"do": "shot",
+		"name": "after-replies"
+	},
+	{
+		"do": "log",
+		"text": "power-ok"
+	},
+	{
+		"do": "quit"
+	}
+]

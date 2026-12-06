@@ -22,6 +22,7 @@ import modelSettings, {
 	parseSettingValue,
 	readModelCorrection,
 	settingRows,
+	thinkingLevelMapFor,
 	writeModelCorrection,
 } from "../src/fork/model-settings.ts";
 
@@ -215,6 +216,38 @@ describe("fork: model settings", () => {
 			max_completion_tokens: 30000,
 		});
 		expect(bodies[0]).not.toHaveProperty("typical_p");
+	});
+
+	it("thinking levels typed for any model: shown, hidden, and the value each one sends", () => {
+		expect(parseSettingValue("thinkingLevels", " off=none, low  high ")).toEqual({
+			off: "none",
+			low: true,
+			high: true,
+		});
+		expect(parseSettingValue("thinkingLevels", "ultra")).toBeInstanceOf(Error);
+		expect(parseSettingValue("thinkingLevels", "low=")).toBeInstanceOf(Error);
+
+		// A model without a level map (a cloud model): a level alone keeps pi's own handling, xhigh needs a value.
+		const plain = { id: "m", provider: "p", reasoning: true } as unknown as Model<Api>;
+		expect(thinkingLevelMapFor(plain, { off: true, low: true, xhigh: true })).toEqual({
+			minimal: null,
+			medium: null,
+			high: null,
+			xhigh: "xhigh",
+			max: null,
+		});
+		// A level the map hides comes back with its own name; a hidden off needs its value.
+		const mapped = {
+			...plain,
+			thinkingLevelMap: { off: null, low: "1024", medium: null },
+		} as unknown as Model<Api>;
+		expect(thinkingLevelMapFor(mapped, { low: true, medium: true })).toMatchObject({
+			off: null,
+			low: "1024",
+			medium: "medium",
+		});
+		expect(() => thinkingLevelMapFor(mapped, { off: true })).toThrow(/off=none/);
+		expect(thinkingLevelMapFor(mapped, { off: "disabled" }).off).toBe("disabled");
 	});
 
 	it("checks typed values", () => {

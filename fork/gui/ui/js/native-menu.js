@@ -70,7 +70,8 @@ export function nativeMenu(view, screen) {
 	const button = (item) => h("button", {
 		type: "button", class: "native-menu-action", disabled: item.disabled, title: item.disabledReason,
 		dataset: { item: item.id }, onclick: () => submit({ kind: "activate", itemId: item.id }),
-	}, h("span", { text: item.label }), item.description ? h("small", { text: item.description }) : undefined);
+	// fork: an unavailable action says why under its label (Plan's ready checklist), not only on hover.
+	}, h("span", { text: item.label }), item.description || (item.disabled && item.disabledReason) ? h("small", { text: item.description || item.disabledReason }) : undefined);
 	// A page to open, then the lines that refer to it: `link` (one URL) or `links` ({url, label?}).
 	const linksAndNotes = () => {
 		const links = [...(screen.link ? [{ url: screen.link }] : []), ...(screen.links ?? [])];

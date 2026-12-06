@@ -444,6 +444,52 @@ test("an opening that fails keeps no event", async () => {
 	assert.equal(view.held, undefined);
 });
 
+// the reasoning being written is drawn about 25 times a second, like a reply.
+test("the reasoning being written is drawn at most once per 40 ms", async (t) => {
+	const { view, engine } = await open({ messages: [user("go", 10)] });
+	// A frame at once, but with its time, as a browser gives it.
+	const frame = globalThis.requestAnimationFrame;
+	globalThis.requestAnimationFrame = (callback) => callback(performance.now());
+	t.after(() => {
+		globalThis.requestAnimationFrame = frame;
+	});
+	const thinking = (delta) => ({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta } });
+	engine.onEvent({ type: "message_start", message: { role: "assistant", content: [], timestamp: 20 } });
+	engine.onEvent(thinking("one"));
+	const body = () => view.el.querySelector(".thinking-body").textContent;
+	assert.equal(body(), "one", "the first delta at once");
+	engine.onEvent(thinking(" two"));
+	engine.onEvent(thinking(" three"));
+	assert.equal(body(), "one", "the next ones wait for the next drawing");
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	assert.equal(body(), "one two three", "drawn once, with every delta");
+});
+
+// only what comes before the user's first action waits. The answer to a command
+// run over the welcome ("key saved" after /web-key) shows at once.
+test("an information said after the user's first action shows at once, even over the welcome", async () => {
+	const toasts = [];
+	const saved = app.toast;
+	app.toast = (text, kind) => toasts.push(`${kind}: ${text}`);
+	try {
+		const { view, engine } = await open({ messages: [] });
+		app.active = view;
+		const notify = (id, message) => engine.onEvent({ type: "extension_ui_request", id, method: "notify", message, notifyType: "info" });
+		notify("n1", "Start-up note");
+		assert.deepEqual(toasts, [], "before any action: held");
+		view.setThinking("high"); // the action counts at once, before the engine answers
+		notify("n2", "Key saved.");
+		assert.deepEqual(toasts, ["info: Key saved."], "after an action: at once");
+		assert.equal(view.el.childElementCount, 0, "the conversation still shows nothing");
+		engine.onEvent({ type: "message_start", message: user("hello", 10) });
+		view.showHeldNotices();
+		assert.deepEqual(toasts, ["info: Key saved.", "info: Start-up note"], "the held note still waits for the first message");
+	} finally {
+		app.toast = saved;
+		app.active = undefined;
+	}
+});
+
 // Audit of 2026-11-23, FIN-19 (owner): nothing floats over the welcome. The engine's start-up information waits for
 // the conversation's first message; a warning shows at once.
 test("an information said before the conversation shows anything waits for its first message", async () => {

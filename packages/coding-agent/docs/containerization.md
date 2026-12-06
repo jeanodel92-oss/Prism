@@ -82,7 +82,7 @@ See [Automation](automation.md) for what permissions do without an interface.
 
 ### Prism's sandbox inside the container
 
-The image installs `bubblewrap`, so Prism's own sandbox can run inside the container when the container runtime allows the user namespaces it needs. Many runtimes refuse them by default (Docker's default seccomp profile, for example). Prism then says at startup that the sandbox does not work, and the agent's shell commands stay blocked. In that case, the container is the boundary: turn Prism's sandbox off for the container in `/settings` › Permissions & sandbox › In modes. The setting is kept in the `prism-agent-home` volume, not on your host.
+The image installs `bubblewrap`, so Prism's own sandbox can run inside the container when the container runtime allows the user namespaces it needs. Many runtimes refuse them by default (Docker's default seccomp profile, for example). Prism then says at startup that the sandbox does not work, and the agent's shell commands stay blocked. In that case, the container is the boundary: turn Prism's sandbox off for the container in `/settings` › Permissions & sandbox › Sandbox. The setting is kept in the `prism-agent-home` volume, not on your host.
 
 Do not mount the host's `~/.prism/agent` unless the container should have access to your host Prism configuration and credentials.
 

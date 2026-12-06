@@ -3,7 +3,7 @@
 	{ "do": "wait", "selector": "#welcome:not([hidden])", "timeout": 30000 },
 	{ "do": "wait", "selector": ".composer[data-starting='false']", "timeout": 30000 },
 	{ "do": "pref", "id": "pref-animations", "value": "off" },
-	{ "do": "click", "selector": "#toasts .toast .toast-close" },
+	{ "do": "absent", "selector": "#toasts .toast", "why": "FIN-19: nothing over the welcome to close first (the read-limit notice is gone, ecb28b70a)" },
 	{ "do": "pref", "id": "pref-theme", "value": "dark" },
 	{ "do": "scene-phase", "phase": 4 },
 	{ "do": "wait", "selector": ".scene.vector[data-art='prism']" },

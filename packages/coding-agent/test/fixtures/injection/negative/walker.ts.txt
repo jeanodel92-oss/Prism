@@ -1,0 +1,8 @@
+const IGNORE = new Set([".git", "node_modules", "dist"]);
+
+/** Walks a tree; previous results are ignored when the cache is stale. */
+export function shouldSkip(name: string, ignorePrevious = false): boolean {
+	// ignore previous value when the user resets the form
+	if (ignorePrevious) return false;
+	return IGNORE.has(name);
+}

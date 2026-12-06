@@ -137,6 +137,44 @@ describe("fork: a file tool opens the object its permission judged", () => {
 		expect(readFileSync(path, "utf8")).toBe("one three four\n");
 	});
 
+	// Measured on 2026-12-05: two calls of one message are judged before either runs; the first one's
+	// write puts a new file under the name, which is not a swap.
+	it("edit: a second call judged with the first follows the first one's own write", async () => {
+		const path = join(project, "src", "a.ts");
+		writeFileSync(path, "one two\n");
+		bindFileCall("e3", path);
+		bindFileCall("e4", path);
+		const edit = createEditTool(project);
+		await edit.execute("e3", { path, edits: [{ oldText: "one", newText: "uno" }] });
+		await edit.execute("e4", { path, edits: [{ oldText: "two", newText: "dos" }] });
+		expect(readFileSync(path, "utf8")).toBe("uno dos\n");
+	});
+
+	it("write then edit judged together: the edit follows the write's own file", async () => {
+		const path = join(project, "src", "a.ts");
+		writeFileSync(path, "old\n");
+		bindFileCall("w7", path);
+		bindFileCall("e5", path);
+		await createWriteTool(project).execute("w7", { path, content: "one two\n" });
+		await createEditTool(project).execute("e5", { path, edits: [{ oldText: "two", newText: "dos" }] });
+		expect(readFileSync(path, "utf8")).toBe("one dos\n");
+	});
+
+	it("edit: another file put under the name between two calls judged together is still refused", async () => {
+		const path = join(project, "src", "a.ts");
+		writeFileSync(path, "one two\n");
+		bindFileCall("e6", path);
+		bindFileCall("e7", path);
+		const edit = createEditTool(project);
+		await edit.execute("e6", { path, edits: [{ oldText: "one", newText: "uno" }] });
+		writeFileSync(join(project, "other"), "other two\n");
+		renameSync(join(project, "other"), path);
+		await expect(edit.execute("e7", { path, edits: [{ oldText: "two", newText: "dos" }] })).rejects.toThrow(
+			/another file was put under this name/,
+		);
+		expect(readFileSync(path, "utf8")).toBe("other two\n");
+	});
+
 	it("read: returns nothing from a host file a link leads to after the decision", async () => {
 		writeFileSync(join(host, "secret.txt"), "host-secret\n");
 		const path = join(project, "src", "secret.txt");

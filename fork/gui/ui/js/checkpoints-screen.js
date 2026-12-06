@@ -36,7 +36,7 @@ export async function checkpointsScreen(view, undo = false) {
 			h("p", { class: "panel-text", text: t("checkpointsExplain") }),
 			facts(plan.files.map((file) => [t(`checkpoint.${file.action}`), file.path])),
 			plan.skipped.length > 0 && h("div", {}, h("p", { class: "panel-text warning", text: t("checkpointsSkipped") }), plan.skipped.map((path) => h("p", { class: "panel-text", text: path }))),
-			h("p", { class: "panel-text muted", text: t("checkpointsBash") }),
+			h("p", { class: "panel-text muted", text: plan.note ?? t("checkpointsBash") }),
 		);
 		const apply = h("button", { type: "button", class: "primary", text: t("confirm"), onclick: async () => {
 			apply.disabled = true;

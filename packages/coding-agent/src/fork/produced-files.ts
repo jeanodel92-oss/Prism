@@ -1,26 +1,23 @@
 /**
  * fork: the files a session produced, so a user finds them without a shell. Files written by
- * `write` and `edit`, the full output of a truncated command, and, in a git repository, the files a `bash`
- * command created or changed (`git status` before and after the command). Each record keeps the file's
+ * `write` and `edit`, the full output of a truncated command, and the files a `bash` command created, changed or
+ * deleted. Each record keeps the file's
  * size and modification time when it was produced, so the list can say a file is gone or changed since.
  * Records are custom session entries: they survive a restart and follow the branch, and the model never
  * sees them. The `/files` panel shows them in its "Produced" tab (`file-browser.ts`).
  */
-import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../core/extensions/types.ts";
 import type { SessionEntry } from "../core/session-manager.ts";
 import { resolveToCwd } from "../core/tools/path-utils.ts";
-import { hostGit } from "./host-program.ts";
+import { type ChangeKind, commandChangeTracker } from "./command-changes.ts";
 import { realPath } from "./real-path.ts";
+import { isFileWriteTool } from "./symbol-edit/tool-names.ts";
 
 export const PRODUCED_ENTRY = "prism-produced";
-/** Above this many changed paths, `git status` describes a generated tree, not files a user looks for. */
-const MAX_STATUS_PATHS = 2000;
 /** Files recorded for one command at most. */
 const MAX_PER_COMMAND = 50;
-const GIT_TIMEOUT_MS = 2000;
 
 export type ProducedSource = "write" | "edit" | "bash" | "output";
 
@@ -32,6 +29,10 @@ export interface ProducedFile {
 	at: number;
 	size?: number;
 	mtimeMs?: number;
+	/** fork: what a command did to the file; absent for the other sources. */
+	change?: ChangeKind;
+	/** fork: false when /undo cannot restore the command's change (outside Git, too large). */
+	undoable?: boolean;
 }
 
 export type ProducedState = "present" | "changed" | "absent";
@@ -44,7 +45,9 @@ function isProducedFile(value: unknown): value is ProducedFile {
 		typeof file.path === "string" &&
 		isAbsolute(file.path) &&
 		["write", "edit", "bash", "output"].includes(file.source) &&
-		typeof file.at === "number"
+		typeof file.at === "number" &&
+		(file.change === undefined || ["created", "changed", "deleted"].includes(file.change)) &&
+		(file.undoable === undefined || typeof file.undoable === "boolean")
 	);
 }
 
@@ -80,68 +83,17 @@ export function producedFiles(branch: readonly SessionEntry[], pending: readonly
 	return [...latest.values()].sort((a, b) => b.at - a.at);
 }
 
-function run(cwd: string, args: string[]): Promise<string | undefined> {
-	return new Promise((resolve) => {
-		// Prism runs git outside the sandbox: no program the repository names.
-		const git = hostGit(cwd);
-		if (!git) return resolve(undefined);
-		execFile(
-			git.program,
-			[...git.options, ...args],
-			{ cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
-			(error, stdout) => resolve(error ? undefined : stdout),
-		);
-	});
-}
-
-/** Changed and untracked paths of the repository with their size and time, or undefined when unknown. */
-async function gitSnapshot(root: string): Promise<Map<string, string> | undefined> {
-	// fork: Git checks a submodule's working tree
-	// with that submodule's own configuration (filters, fsmonitor), which a sandboxed command can write in a repository
-	// it makes; `.gitmodules` overrides a configured `diff.ignoreSubmodules`, the option does not. A submodule moved
-	// to another commit is still listed.
-	const out = await run(root, [
-		"status",
-		"--porcelain=v1",
-		"-z",
-		"--untracked-files=all",
-		"--ignore-submodules=dirty",
-	]);
-	if (out === undefined) return undefined;
-	const entries = out.split("\0");
-	const snapshot = new Map<string, string>();
-	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i]!;
-		if (entry.length < 4) continue;
-		// A rename or copy is followed by its original path.
-		if (entry[0] === "R" || entry[0] === "C") i++;
-		if (snapshot.size >= MAX_STATUS_PATHS) return undefined;
-		const path = join(root, entry.slice(3));
-		const now = stamp(path);
-		snapshot.set(path, `${entry.slice(0, 2)} ${now ? `${now.size} ${now.mtimeMs}` : "-"}`);
-	}
-	return snapshot;
-}
-
-/** Regular files that appeared or changed between two snapshots. */
-export function changedBetween(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string[] {
-	return [...after]
-		.filter(([path, state]) => before.get(path) !== state && !state.endsWith(" -"))
-		.map(([path]) => path);
-}
-
 /** Records what the session produces; part of the `files` module, so turning the panel off stops it too. */
 export function trackProducedFiles(pi: ExtensionAPI): (ctx: ExtensionContext) => ProducedFile[] {
 	let pending: ProducedFile[] = [];
-	let root: string | undefined;
-	const before = new Map<string, Map<string, string> | undefined>();
 
-	const record = (written: string, source: ProducedSource) => {
+	const record = (written: string, source: ProducedSource, extra: Pick<ProducedFile, "change" | "undoable"> = {}) => {
 		// fork: write and edit follow a final link; the file produced is its target.
 		const path = realPath(written);
 		const now = stamp(path);
-		if (!now) return;
-		pending.push({ path, source, at: Date.now(), ...now });
+		// A file a command deleted is recorded without its size and time.
+		if (!now && extra.change !== "deleted") return;
+		pending.push({ path, source, at: Date.now(), ...now, ...extra });
 	};
 	const flush = () => {
 		if (pending.length === 0) return;
@@ -156,32 +108,37 @@ export function trackProducedFiles(pi: ExtensionAPI): (ctx: ExtensionContext) =>
 
 	pi.on("session_start", async (_event, ctx) => {
 		pending = [];
-		before.clear();
-		root = (await run(ctx.cwd, ["rev-parse", "--show-toplevel"]))?.trim() || undefined;
+		commandChangeTracker(ctx).start(ctx);
 	});
-	pi.on("tool_call", async (event) => {
+	pi.on("tool_call", async (event, ctx) => {
 		// Awaited: the command starts only once the state before it is known.
-		if (event.toolName === "bash" && root) before.set(event.toolCallId, await gitSnapshot(root));
+		if (event.toolName === "bash") await commandChangeTracker(ctx).before(event.toolCallId, ctx);
 	});
 	pi.on("tool_result", async (event, ctx) => {
-		const first = before.get(event.toolCallId);
-		before.delete(event.toolCallId);
 		if (event.isError && event.toolName !== "bash") return;
-		if (event.toolName === "write" || event.toolName === "edit") {
+		// fork: the symbol tools write like edit.
+		if (isFileWriteTool(event.toolName)) {
 			const raw = event.input.path;
-			if (typeof raw === "string" && raw.length > 0) record(resolveToCwd(raw, ctx.cwd), event.toolName);
+			if (typeof raw === "string" && raw.length > 0)
+				record(resolveToCwd(raw, ctx.cwd), event.toolName === "write" ? "write" : "edit");
 			return;
 		}
 		if (event.toolName !== "bash") return;
 		const output = (event.details as { fullOutputPath?: unknown } | undefined)?.fullOutputPath;
 		if (typeof output === "string" && isAbsolute(output)) record(output, "output");
-		const last = first && root ? await gitSnapshot(root) : undefined;
-		if (!first || !last) return;
-		for (const path of changedBetween(first, last).slice(0, MAX_PER_COMMAND)) record(path, "bash");
+		const result = await commandChangeTracker(ctx).after(event.toolCallId, ctx);
+		for (const change of result?.changes.slice(0, MAX_PER_COMMAND) ?? [])
+			record(change.path, "bash", { change: change.kind, ...(change.unrestorable ? { undoable: false } : {}) });
 	});
-	pi.on("turn_end", async () => flush());
+	pi.on("turn_end", async (_event, ctx) => {
+		flush();
+		commandChangeTracker(ctx).endTurn();
+	});
 	pi.on("agent_end", async () => flush());
-	pi.on("session_shutdown", async () => flush());
+	pi.on("session_shutdown", async (_event, ctx) => {
+		flush();
+		commandChangeTracker(ctx).stop();
+	});
 
 	// Including the records not written to the session yet.
 	return (ctx) => producedFiles(ctx.sessionManager.getBranch(), pending);

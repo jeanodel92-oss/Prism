@@ -34,7 +34,7 @@ test("without a drawing in the page, both boot choices animate on the shader, ke
 				addEventListener: (name, callback) => { listeners[name] = callback; },
 				PrismOptics: { create: (canvas) => { sources.push(canvas); const id = ++contexts; return { draw: (state) => draws.push(state), gl: { getExtension: () => ({ loseContext: () => released.push(id) }) } }; } },
 			};
-			globalThis.document = { hidden: false, documentElement: { dataset: {} }, addEventListener() {}, createElement: makeCanvas };
+			globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: {} }, addEventListener() {}, createElement: makeCanvas };
 			globalThis.ResizeObserver = class { constructor(callback) { resized = callback; } observe() {} };
 			globalThis.requestAnimationFrame = (frame) => frames.push(frame);
 			globalThis.getComputedStyle = (element) => ({ opacity: element.opacity });
@@ -147,7 +147,7 @@ test("the prism and the light page draw the vector scene, which runs only while 
 			const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
 			container.querySelector = (selector) => (selector === ".prism-scene" ? art : selector === ".eclipse-scene" ? null : canvas);
 			globalThis.window = { innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, PrismOptics: { create: () => ++contexts } };
-			globalThis.document = { hidden: false, documentElement: { dataset: { appearance } }, addEventListener() {} };
+			globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance } }, addEventListener() {} };
 			globalThis.ResizeObserver = class { observe() {} };
 			globalThis.requestAnimationFrame = (frame) => frames.push(frame);
 			globalThis.getComputedStyle = () => ({ getPropertyValue: () => "255 255 255", opacity: "1" });
@@ -209,6 +209,8 @@ test("the prism and the light page draw the vector scene, which runs only while 
 		const canvas = { style: {}, addEventListener() {} };
 		const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
 		container.querySelector = (selector) => (selector === ".eclipse-scene" ? eclipse : selector === ".prism-scene" ? prism : canvas);
+		const windowListeners = {};
+		globalThis.window = { innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1, addEventListener: (name, callback) => (windowListeners[name] = callback) };
 		const scene = new WelcomeScene(container);
 		assert.equal(scene.phase, 1);
 		scene.setVisible(true);
@@ -220,6 +222,28 @@ test("the prism and the light page draw the vector scene, which runs only while 
 		frames.shift()(2500);
 		assert.notEqual(corona.style.opacity, "0.850");
 		assert.match(bead.style.transform, /scale\(1\.02\)/);
+		// the window behind others pauses the scene on its current frame; back in
+		// front, it resumes where it stopped instead of jumping ahead by the time spent behind.
+		const opacity = (at) => (0.85 + 0.15 * Math.sin((at / 10_000) * Math.PI * 2)).toFixed(3);
+		assert.equal(corona.style.opacity, opacity(2500));
+		globalThis.document.hasFocus = () => false;
+		windowListeners.blur();
+		assert.equal(scene.running, false);
+		frames.shift()(2600);
+		assert.equal(frames.length, 0);
+		assert.equal(corona.style.opacity, opacity(2500));
+		const clock = performance.now;
+		try {
+			performance.now = () => scene.stoppedAt + 4000;
+			globalThis.document.hasFocus = () => true;
+			windowListeners.focus();
+		} finally {
+			performance.now = clock;
+		}
+		assert.ok(scene.running);
+		frames.shift()(scene.stoppedAt + 4000 + 100);
+		assert.equal(corona.style.opacity, opacity(scene.stoppedAt + 100 - scene.paused + 4000));
+		assert.ok(Math.abs(scene.paused - 4000) < 1e-6);
 		globalThis.document.documentElement.dataset.appearance = "light";
 		scene.setVisible(true);
 		assert.equal(container.dataset.art, "prism");

@@ -104,7 +104,7 @@ export function secretsResultNote(command: string, output: string, removed: read
 	const used = removed.filter((name) => usesVariable(name, command, output));
 	if (used.length === 0) return undefined;
 	const one = used.length === 1;
-	return `[Prism: ${used.join(", ")} ${one ? "is" : "are"} removed from your commands' environment, which may be why this command failed. This is intended. Do not look for ${one ? "its value" : "their values"} another way; ask the user, who can pass ${one ? "it" : "them"} to this command (Variables hidden from commands, /settings › Permissions & sandbox).]`;
+	return `[Prism: ${used.join(", ")} ${one ? "is" : "are"} removed from your commands' environment, which may be why this command failed. This is intended. Do not look for ${one ? "its value" : "their values"} another way; ask the user, who can pass ${one ? "it" : "them"} to this command or to every command (Variables hidden from commands, /settings › Permissions & sandbox).]`;
 }
 
 const textOf = (content: readonly { type: string; text?: string }[]): string =>
@@ -201,7 +201,7 @@ export default function (pi: ExtensionAPI) {
 					id: "secrets-env",
 					label: "Variables hidden from commands",
 					description:
-						"Variables that look like keys, tokens or passwords, and identity agents such as SSH_AUTH_SOCK, are removed from the agent's commands; their values are never shown. You can pass one to a given command, as GITHUB_TOKEN bash(gh *).",
+						"Variables that look like keys, tokens or passwords, and identity agents such as SSH_AUTH_SOCK, are removed from the agent's commands; their values are never shown. You can pass one to a given command, as GITHUB_TOKEN bash(gh *), or to every command, as SSH_AUTH_SOCK bash.",
 					currentValue: names.length === 0 ? "none" : `${names.length}`,
 					// a page, which the Prism window draws too.
 					...paged((_value, done) => ({
@@ -209,14 +209,16 @@ export default function (pi: ExtensionAPI) {
 						list: {
 							title: "Variables hidden from commands",
 							description:
-								"Hidden from the agent's commands (bash, background). Add a variable and the command it is passed to; Enter on a rule removes it.",
-							addPrompt: "A variable and a rule, such as GITHUB_TOKEN bash(gh *)",
+								"Hidden from the agent's commands (bash, background). Add a variable and the commands it is passed to. A rule with a pattern, such as bash(gh *), covers only a simple command, without ;, &, |, <, > or $(…); bash alone covers every command. Enter on a rule removes it.",
+							addPrompt: "A variable and a rule, such as GITHUB_TOKEN bash(gh *) or SSH_AUTH_SOCK bash",
 							entries,
 							parse: (text) => {
 								const match = RULE_ENTRY.exec(text.trim());
 								return match
 									? `${match[1]} ${match[2]}`
-									: new Error(t("Type a variable, then a rule: GITHUB_TOKEN bash(gh *)."));
+									: new Error(
+											t("Type a variable, then a rule: GITHUB_TOKEN bash(gh *) or SSH_AUTH_SOCK bash."),
+										);
 							},
 							onAdd: (text) => {
 								const [, name, rule] = RULE_ENTRY.exec(text) ?? [];

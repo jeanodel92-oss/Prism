@@ -13,6 +13,7 @@ mod drive;
 const DRIVE_TITLE: &str = "Prism drive";
 mod gl;
 mod phone_link;
+mod scrollbars;
 mod window_state;
 
 use std::path::{Path, PathBuf};
@@ -267,7 +268,11 @@ fn open_external(url: String) -> Result<(), String> {
     {
         return Err("only http and https links open".into());
     }
-    std::process::Command::new("xdg-open")
+    let mut command = std::process::Command::new("xdg-open");
+    for name in scrollbars::ours() {
+        command.env_remove(name);
+    }
+    command
         .arg(&url)
         .spawn()
         .map(|_| ())
@@ -335,6 +340,7 @@ fn working_directory() -> PathBuf {
 
 fn main() {
     gl::apply();
+    scrollbars::apply();
     let (command, engine_error) = match EngineCommand::from_env("PRISM_GUI") {
         Ok(command) => (command, None),
         Err(error) => (EngineCommand::unusable(), Some(error)),
@@ -344,7 +350,7 @@ fn main() {
     // The engines live in this process, as before: no socket is opened until the user links a phone
     // (phone_link.rs), and the phones then share these very engines.
     let shared = Arc::new(Shared {
-        hub: Hub::new(command, Vec::new()),
+        hub: Hub::without(command, Vec::new(), scrollbars::ours()),
         cwd: cwd.clone(),
         engine_error: engine_error.clone(),
         staging: phone_link::staging_dir(),

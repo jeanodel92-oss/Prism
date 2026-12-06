@@ -17,6 +17,9 @@ import { TranscriptList } from "./transcript-list.js";
 import { TerminalView } from "./view.js";
 
 const OUTPUT_PREVIEW_LINES = 12;
+// a reply being written is drawn about 25 times a second, not at every frame:
+// each drawing renders the whole reply's Markdown again (75 to 135 % of a core at ~125 tokens/s, measured).
+const STREAM_FRAME_MS = 40;
 // Engine commands the window does not offer: /llama stays in the terminal. Typed, it
 // is refused as a terminal command. The engine leaves them out of the completion (WINDOW_HIDDEN_COMMANDS).
 const HIDDEN_COMMANDS = new Set(["llama"]);
@@ -57,6 +60,9 @@ export class SessionView {
 		this.widgets = new Map();
 		this.dialogs = new Map();
 		this.heldNotices = []; // information said before the conversation shows anything (showHeldNotices)
+		// The user did something in this conversation (a message, a command, an answer, a model): from then on its
+		// information shows at once, even over the welcome.
+		this.acted = false;
 		this.views = new Map(); // views of the engine (view.js), in opening order
 		this.interactions = new Interactions(this); // what shows on the interaction surface (surface.js)
 		this.tools = new Map();
@@ -467,6 +473,7 @@ export class SessionView {
 	async prompt(text, { behavior = "steer", toggle = false, attachments = [] } = {}) {
 		const message = text.trim();
 		if (!message && !attachments.length) return;
+		this.acted = true;
 		const command = /^\/([^\s]+)/.exec(message)?.[1];
 		const args = command ? message.slice(command.length + 1).trim() : "";
 		const listed = command && this.commands.find((c) => c.name === command);
@@ -625,6 +632,7 @@ export class SessionView {
 	}
 
 	async cycleThinking() {
+		this.acted = true;
 		const result = await this.engine.request({ type: "cycle_thinking_level" });
 		await this.refreshState();
 		return result?.level;
@@ -637,6 +645,7 @@ export class SessionView {
 	}
 
 	runShortcut(key) {
+		this.acted = true;
 		return this.engine.request({ type: "run_shortcut", key });
 	}
 
@@ -667,6 +676,7 @@ export class SessionView {
 	}
 
 	async setModel(provider, modelId) {
+		this.acted = true;
 		await this.engine.request({ type: "set_model", provider, modelId });
 		await this.refreshState();
 		const levels = await this.engine.request({ type: "get_available_thinking_levels" }).catch(() => ({ levels: [] }));
@@ -686,6 +696,7 @@ export class SessionView {
 	}
 
 	async setThinking(level) {
+		this.acted = true;
 		await this.engine.request({ type: "set_thinking_level", level });
 		await this.refreshState();
 	}
@@ -1148,8 +1159,9 @@ export class SessionView {
 				const notice = [message, request.notifyType ?? "info", { sticky: message.includes("\n") }];
 				// Audit of 2026-11-23, FIN-19 (owner): nothing floats over the welcome. Information sent while the
 				// conversation shows nothing yet (the engine's start-up notes) waits for its first message; a warning
-				// or an error shows at once.
-				if (notice[1] === "info" && this.el.childElementCount === 0) this.heldNotices.push(notice);
+				// or an error shows at once. Once the user did something, its answer shows at once too
+				// .
+				if (notice[1] === "info" && !this.acted && this.el.childElementCount === 0) this.heldNotices.push(notice);
 				else this.toast(...notice);
 				break;
 			}
@@ -1223,6 +1235,7 @@ export class SessionView {
 		// A click or key that lands just as a question appears was not meant for it.
 		if (!force && performance.now() < dialog.armedAt) return;
 		if (!this.dialogs.has(dialog.id)) return;
+		this.acted = true;
 		this.dialogs.delete(dialog.id);
 		dialog.close(shown, { answered: true });
 		this.engine.answer(dialog.id, response).catch((error) => this.toast(error.message, "error"));
@@ -1345,35 +1358,25 @@ class TextBlock {
 		this.final = final;
 		this.el = h("div", { class: "text" });
 		this.el.block = this;
-		this.scheduled = false;
+		this.schedule = paced(() => this.#render());
 		this.#render();
 	}
 
 	append(delta) {
 		this.text += delta ?? "";
-		this.#schedule();
+		this.schedule();
 	}
 
 	set(text, final = this.final) {
 		if (text === this.text && final === this.final) return;
 		this.text = text;
 		this.final = final;
-		this.#schedule();
+		this.schedule();
 	}
 
 	/** Drawn again: the Mermaid setting changed. */
 	redraw() {
-		this.#schedule();
-	}
-
-	// One Markdown pass per frame at most, however fast the deltas arrive.
-	#schedule() {
-		if (this.scheduled) return;
-		this.scheduled = true;
-		requestAnimationFrame(() => {
-			this.scheduled = false;
-			this.#render();
-		});
+		this.schedule();
 	}
 
 	#render() {
@@ -1385,10 +1388,37 @@ class TextBlock {
 	}
 }
 
+// A block being streamed is drawn once per STREAM_FRAME_MS at most, however fast the deltas arrive, on the frame nearest
+// to when it is due: the delay ends half a 60 Hz frame early, and the due times advance by STREAM_FRAME_MS, not from
+// the frame drawn, so frames of 2 and 3 vsyncs alternate to about 25 a second instead of 20. Returns the function that
+// asks for the next drawing.
+function paced(draw) {
+	let scheduled = false;
+	let due = 0;
+	const frame = () =>
+		requestAnimationFrame((now) => {
+			scheduled = false;
+			due = now - due < STREAM_FRAME_MS ? due + STREAM_FRAME_MS : now + STREAM_FRAME_MS;
+			draw();
+		});
+	return () => {
+		if (scheduled) return;
+		scheduled = true;
+		const wait = due - performance.now() - 8;
+		if (wait > 0) setTimeout(frame, wait);
+		else frame();
+	};
+}
+
 class ThinkingBlock {
 	constructor(text) {
 		this.text = text;
 		this.body = h("div", { class: "thinking-body", text });
+		// Like a reply, the reasoning being written is drawn about 25 times a second
+		// .
+		this.schedule = paced(() => {
+			this.body.textContent = this.text;
+		});
 		this.el = h(
 			"details",
 			{ class: "thinking" },
@@ -1399,12 +1429,13 @@ class ThinkingBlock {
 
 	append(delta) {
 		this.text += delta ?? "";
-		this.body.textContent = this.text;
+		this.schedule();
 	}
 
 	set(text) {
+		if (text === this.text) return;
 		this.text = text;
-		this.body.textContent = text;
+		this.schedule();
 	}
 }
 

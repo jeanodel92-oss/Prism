@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { ExtensionFactory } from "../src/core/extensions/types.ts";
+import type { ModelRegistry } from "../src/core/model-registry.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
@@ -31,11 +32,24 @@ describe("createAgentSession stream options", () => {
 		mkdirSync(agentDir, { recursive: true });
 	});
 
-	afterEach(() => {
+	// fork: registering or removing a provider refreshes the model runtime in the background, and auth.json, written
+	// less than RACY_MS ago, is then read under its lock, which creates the agent folder again if it is gone. Removed
+	// before those refreshes ended, the folder failed with ENOTEMPTY (CI) or came back after the test.
+	const refreshes: Promise<unknown>[] = [];
+	function trackRefreshes(modelRegistry: ModelRegistry): void {
+		const runtime = getModelRuntime(modelRegistry);
+		const refresh = runtime.refresh.bind(runtime);
+		runtime.refresh = (options) => {
+			const pending = refresh(options);
+			refreshes.push(pending);
+			return pending;
+		};
+	}
+
+	afterEach(async () => {
+		await Promise.allSettled(refreshes.splice(0));
 		if (tempDir) {
-			// fork: auth.json was written in the test, so it is read again under its lock
-			// (RACY_MS); a read the disposed session gave up releases that lock just after the test, during this removal.
-			rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+			rmSync(tempDir, { recursive: true, force: true });
 		}
 	});
 
@@ -101,6 +115,7 @@ describe("createAgentSession stream options", () => {
 		const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "test-api-key" }));
 		const modelRegistry = await createModelRegistry(authStorage, join(agentDir, "models.json"));
+		trackRefreshes(modelRegistry);
 		let capturedOptions: SimpleStreamOptions | undefined;
 
 		modelRegistry.registerProvider(model.provider, {
@@ -158,6 +173,7 @@ describe("createAgentSession stream options", () => {
 		const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 		await authStorage.modify(model.provider, async () => ({ type: "api_key", key: "test-api-key" }));
 		const modelRegistry = await createModelRegistry(authStorage, join(agentDir, "models.json"));
+		trackRefreshes(modelRegistry);
 		let providerCalls = 0;
 		modelRegistry.registerProvider(model.provider, {
 			api: model.api,

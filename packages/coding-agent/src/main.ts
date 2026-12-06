@@ -45,7 +45,7 @@ import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.ts";
 import { exportFromFile } from "./core/export-html/index.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
 import { applyHttpProxySettings, configureHttpDispatcher } from "./core/http-dispatcher.ts";
-import { resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.ts";
+import { resolveCliModel, resolveModelScopeWithDiagnostics, type ScopedModel } from "./core/model-resolver.ts";
 import { ModelRuntime } from "./core/model-runtime.ts";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.ts";
 import { type AppMode, resolveProjectTrusted } from "./core/project-trust.ts";
@@ -937,10 +937,21 @@ export async function main(args: string[], options?: MainOptions) {
 		setExtensionLoadDiagnostics(resourceLoader.getExtensions().errors);
 
 		const modelPatterns = parsed.models ?? settingsManager.getEnabledModels();
-		const scopedModels =
+		// fork: the scope's warnings were printed to stderr at each start and each
+		// /new, flashing before (or over) the interface. They are diagnostics now; in the terminal and the window, entries
+		// of the saved list that match nothing get one notice inside the interface instead (saved-models.ts).
+		const resolvedScope =
 			modelPatterns && modelPatterns.length > 0
-				? await resolveModelScope(modelPatterns, modelRuntime, { signal: AbortSignal.timeout(15_000) })
-				: [];
+				? await resolveModelScopeWithDiagnostics(modelPatterns, modelRuntime, {
+						signal: AbortSignal.timeout(15_000),
+					})
+				: { scopedModels: [], diagnostics: [] };
+		const scopedModels = resolvedScope.scopedModels;
+		const savedListNotice = !parsed.models && (appMode === "interactive" || appMode === "rpc");
+		for (const diagnostic of resolvedScope.diagnostics) {
+			if (savedListNotice && diagnostic.code === "no-match") continue;
+			diagnostics.push({ type: "warning", message: diagnostic.message });
+		}
 		const {
 			options: sessionOptions,
 			cliThinkingFromModel,

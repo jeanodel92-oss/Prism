@@ -486,3 +486,32 @@ fn the_window_learns_which_sessions_a_phone_holds_and_not_its_own() {
     assert_eq!(hub.held_elsewhere(), vec![shared], "a conversation the phone let go of is no longer its");
     hub.stop_all(Duration::from_secs(2));
 }
+
+// the window turns GTK's overlay scrollbars off for its web view only; the
+// engines, and the programs the agent starts from them, keep the user's own environment.
+#[test]
+fn engines_do_not_get_the_variables_the_window_keeps_for_itself() {
+    std::env::set_var("PRISM_HUB_TEST_WINDOW_ONLY", "0");
+    std::env::set_var("PRISM_HUB_TEST_SHARED", "1");
+    let dir = temp("unset");
+    let script = dir.join("engine.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho \"{\\\"type\\\":\\\"env\\\",\\\"window_only\\\":\\\"${PRISM_HUB_TEST_WINDOW_ONLY-unset}\\\",\\\"shared\\\":\\\"${PRISM_HUB_TEST_SHARED-unset}\\\"}\"\nwhile IFS= read -r line; do :; done\n",
+    )
+    .unwrap();
+    let command = EngineCommand {
+        program: "sh".into(),
+        args: vec![script.to_str().unwrap().into()],
+    };
+    let hub = Hub::without(command, Vec::new(), vec!["PRISM_HUB_TEST_WINDOW_ONLY".into()]);
+    let inbox = Arc::new(Inbox::default());
+    let session = session_file(&dir, "s.jsonl");
+    open(&hub, &Client::window(), &dir, &session, &inbox);
+    let lines = inbox.wait_type("env", 1);
+    let env = lines.iter().find(|l| l["type"] == "env").unwrap();
+    assert_eq!(env["window_only"], "unset");
+    assert_eq!(env["shared"], "1");
+    hub.stop_all(Duration::from_secs(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}

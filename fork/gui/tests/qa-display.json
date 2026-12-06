@@ -2,6 +2,7 @@
 	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
 	{ "do": "click", "selector": "#settings-button", "sidebar": true },
 	{ "do": "click", "selector": "#settings .settings-section", "text": "Appearance" },
+	{ "do": "click", "selector": "#settings .settings-mode button", "text": "Advanced", "why": "the Mermaid setting is an advanced setting" },
 	{ "do": "wait", "selector": "#settings-engine .native-menu[data-kind='settings'] select[data-item$=':mermaid-rendering']" },
 	{ "do": "absent", "selector": "#settings-engine [data-item$=':quiet-startup']", "why": "the terminal's startup print: nothing to apply in the window" },
 	{ "do": "absent", "selector": "#settings-engine [data-item$=':theme']", "why": "the terminal's theme: the window's is Window › Theme" },

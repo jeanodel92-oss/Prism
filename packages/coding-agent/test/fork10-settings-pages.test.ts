@@ -125,6 +125,57 @@ describe("fork.10: window pages of /settings", () => {
 		});
 	});
 
+	// fork: the window opens the same page, one row per thinking level.
+	it("opens one row per thinking level in a model's window page", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "prism-window-levels-"));
+		try {
+			const modelsPath = join(dir, "models.json");
+			writeFileSync(modelsPath, JSON.stringify({ providers: {} }));
+			const model: Model<Api> = {
+				id: "m",
+				name: "m",
+				api: "openai-completions",
+				provider: "local",
+				baseUrl: "http://localhost:8080/v1",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 131072,
+				maxTokens: 32000,
+			};
+			const deps: ModelPageDeps = {
+				modelsPath,
+				capabilitiesFile: join(dir, "capabilities.json"),
+				models: () => [model],
+				current: () => model,
+				readServer: vi.fn(async () => undefined),
+				reload: vi.fn(async (reloaded: Model<Api>) => reloaded),
+			};
+			const [item] = modelPagesSection(deps).items({ advanced: () => false, requestRender: vi.fn() });
+			const page = open<Rows>(item);
+			await flush();
+			const levels = open<Rows>(row(page, "thinkingLevels"));
+			expect(levels.items.map((level) => level.id)).toEqual([
+				"off",
+				"minimal",
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max",
+				"original",
+			]);
+			const high = open<Rows>(row(levels, "high"));
+			high.onChange("offered", "no");
+			await vi.waitFor(() =>
+				expect(readModelCorrection(modelsPath, "local", "m")).toEqual({ thinkingLevelMap: { high: null } }),
+			);
+			await vi.waitFor(() => expect(row(page, "thinkingLevels")?.currentValue).toContain("✎"));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	describe("moving credentials to the keyring", () => {
 		afterEach(() => vi.unstubAllEnvs());
 

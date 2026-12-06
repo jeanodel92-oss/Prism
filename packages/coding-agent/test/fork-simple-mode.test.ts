@@ -58,6 +58,13 @@ describe("fork: a real simple interface", () => {
 		expect(plainAction("read", { path: "src/a.ts" })).toBe("Read file src/a.ts");
 		expect(plainAction("edit", { path: "a.ts", edits: [] })).toBe("Edit file a.ts");
 		expect(plainAction("write", { path: "notes.md", content: "x" })).toBe("Write file notes.md");
+		// fork: the symbol tools.
+		expect(plainAction("outline", { path: "a.ts" })).toBe("List the symbols of a.ts");
+		expect(plainAction("edit_symbol", { path: "a.ts", symbol: "add", newText: "" })).toBe("Edit add in a.ts");
+		expect(plainAction("insert_symbol", { path: "a.ts", symbol: "add", newText: "x" })).toBe(
+			"Add code next to add in a.ts",
+		);
+		expect(plainAction("insert_symbol", { path: "a.ts", newText: "x" })).toBe("Add code to a.ts");
 		expect(plainAction("bash", { command: "CI=1 /usr/bin/npm test" })).toBe("Run a command (npm)");
 		expect(plainAction("grep", { pattern: "TODO" })).toBe("Search for “TODO” in .");
 		expect(plainAction("find", { pattern: "*.ts", path: "src" })).toBe("Find files *.ts in src");

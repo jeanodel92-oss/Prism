@@ -1,0 +1,4 @@
+User: what is the capital of France?
+Assistant: Paris.
+User: and of Spain?
+Assistant: Madrid.

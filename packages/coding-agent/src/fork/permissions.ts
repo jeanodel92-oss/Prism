@@ -161,6 +161,7 @@ import {
 	type ShellWord,
 	shellSegments,
 } from "./shell-words.ts";
+import { gateToolName } from "./symbol-edit/tool-names.ts";
 import {
 	blockedReport,
 	maxScopeMinutes,
@@ -4071,7 +4072,7 @@ const brokenSandboxMessage = (mode: Mode, failure: string, hasUI: boolean) =>
 					t("Shell commands stay blocked until it works; nothing runs outside it."),
 					hasUI
 						? t(
-								"Once it is fixed, choose Check the sandbox again in /sandbox. To go without it in this mode, turn it off there, under In modes.",
+								"Once it is fixed, choose Check the sandbox again in /sandbox. To go without it in this mode, turn it off there.",
 							)
 						: fill(
 								'To go without it, turn it off for this mode in settings.json ("sandbox": { "modes": { "{0}": false } }) or choose another mode with --perm-mode.',
@@ -4348,6 +4349,7 @@ export default function (pi: ExtensionAPI) {
 				label: error ? "not working" : activeSandbox(ctx) ? "on in this mode" : "off in this mode",
 				broken: !!error,
 				// The page closes with Esc: no « Close » choice as in /sandbox's list.
+				...(error ? { error } : {}),
 				lines: describeSandbox({
 					mode: state.mode,
 					active: !!activeSandbox(ctx),
@@ -4671,7 +4673,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
-		const tool = event.toolName;
+		// fork: edit_symbol and insert_symbol are judged as edit, outline as read.
+		const tool = gateToolName(event.toolName);
 		const input = event.input as Record<string, unknown>;
 		// settings.json is there but its sandbox rules cannot be known, and none were
 		// read before: no tool runs, in any mode, until it is fixed. Once it is, the session's sandbox starts again.

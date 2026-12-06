@@ -39,6 +39,9 @@ describe("fork: native /export-zip", () => {
 	let sessionDir: string;
 
 	beforeEach(() => {
+		// The archive's generated name holds the minute (`-export-YYYYMMDD-HHMM.zip`) and is made again at each review:
+		// a test that crossed a minute compared two names. Only `Date` is simulated, so vi.waitFor's own timers run.
+		vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-28T10:00:30Z") });
 		initTheme("dark");
 		root = mkdtempSync(join(tmpdir(), "prism-export-native-"));
 		cwd = join(root, "project");
@@ -49,6 +52,7 @@ describe("fork: native /export-zip", () => {
 		writeFileSync(join(cwd, ".env"), "API_KEY=test\n");
 	});
 	afterEach(() => {
+		vi.useRealTimers();
 		setViewsClient();
 		rmSync(root, { recursive: true, force: true });
 	});

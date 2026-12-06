@@ -3,6 +3,7 @@
 	{ "do": "click", "selector": "#settings-button", "sidebar": true },
 	{ "do": "click", "selector": "#settings[open] .settings-section", "text": "Notifications", "why": "QG-20: the desktop notifications live in Settings › Notifications; there is no /notify command" },
 	{ "do": "wait", "selector": "#settings-pane-title", "text": "Notifications" },
+	{ "do": "click", "selector": "#settings .settings-mode button", "text": "Advanced", "why": "the test notification is an advanced setting" },
 	{ "do": "wait", "selector": "#settings-engine .native-menu select[data-item$=':notify-desktop']", "text": "on" },
 	{ "do": "wait", "selector": "#settings-engine .native-menu select[data-item$=':notify-approvals']" },
 	{ "do": "wait", "selector": "#settings-engine .native-menu button[data-item$=':notify-test']", "text": "send" },

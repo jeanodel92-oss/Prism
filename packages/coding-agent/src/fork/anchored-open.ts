@@ -205,18 +205,20 @@ export const readAnchored = (fd: number): Buffer => readFileSync(fd);
  * one name, owned by the user, gets a complete new version renamed over it: a full disk or a crash leaves the old one
  * whole. Any other file (other names, another owner, a group the user cannot give) is written in place as before,
  * since a rename would cut its other names or change its owner. ACLs and extended attributes are not carried over.
+ * Returns the identity of the file now under the name: the new version's, or `fd`'s when written in place.
  */
-export function publishAnchored(fd: number, physical: string, content: string | Uint8Array): void {
+export function publishAnchored(fd: number, physical: string, content: string | Uint8Array): FileIdentity {
 	const stat = fstatSync(fd);
 	if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.()) {
 		replaceAnchored(fd, content);
-		return;
+		return identityOf(stat);
 	}
 	const { dir, name } = openParent(physical, false);
 	const at = (entry: string) => `/proc/self/fd/${dir}/${entry}`;
 	const temporary = `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 	let out: number | undefined;
 	let inPlace = false;
+	let written!: FileIdentity;
 	try {
 		try {
 			out = openSync(
@@ -238,13 +240,14 @@ export function publishAnchored(fd: number, physical: string, content: string | 
 			inPlace = true;
 			closeSync(dir);
 			replaceAnchored(fd, content);
-			return;
+			return identityOf(stat);
 		}
 		const temp = out;
 		fchmodSync(temp, stat.mode & 0o7777);
 		const data = typeof content === "string" ? Buffer.from(content, "utf8") : content;
 		for (let done = 0; done < data.length; ) done += writeSync(temp, data, done, data.length - done, done);
 		fsyncSync(temp);
+		written = identityOf(fstatSync(temp));
 		closeSync(temp);
 		out = undefined;
 		const now = lstatSync(at(name), { throwIfNoEntry: false });
@@ -262,7 +265,7 @@ export function publishAnchored(fd: number, physical: string, content: string | 
 			inPlace = true;
 			closeSync(dir);
 			replaceAnchored(fd, content);
-			return;
+			return identityOf(stat);
 		}
 	} catch (error) {
 		if (out !== undefined) closeSync(out);
@@ -281,6 +284,7 @@ export function publishAnchored(fd: number, physical: string, content: string | 
 	} finally {
 		closeSync(dir);
 	}
+	return written;
 }
 
 /** Writes `content` to `physical` (links followed now), through {@link publishAnchored}; a new file is just written. */

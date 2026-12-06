@@ -32,7 +32,7 @@
  *   the loaded modules own trace and LSP readers, removed at session shutdown. LSP status starts no server.
  * - `request_export {path}` → `{path}`: the terminal's complete redacted /sent export, exclusive creation, 0600. It and
  *   `doctor_export` note the file they wrote, which `files_read` (rpc-builtins.ts) may send to a client on another machine.
- * - `checkpoints_get` → `{turns}`, `checkpoints_preview {turn}` → `{turn, revision, files, skipped}`,
+ * - `checkpoints_get` → `{turns}`, `checkpoints_preview {turn}` → `{turn, revision, files, skipped, note}`,
  *   `checkpoints_restore {turn, revision}` → `{restored, removed, failed}`: the loaded module's rewind;
  *   refused during a working turn or when snapshots changed since the review.
  * - `lsp_setup_get {all?}`, `lsp_setup_set {name, enabled, all?}` → the setup module's state;
@@ -458,7 +458,13 @@ async function navigate(session: AgentSession, id: string, summarize: boolean, i
 
 const BOOL_ROWS = new Set<RowKey>(["vision", "toolImages", "reasoning", "tools"]);
 const rowType = (key: RowKey) =>
-	BOOL_ROWS.has(key) ? "bool" : key === "name" ? "text" : key === "extra" ? "json" : "number";
+	BOOL_ROWS.has(key)
+		? "bool"
+		: key === "name" || key === "thinkingLevels"
+			? "text"
+			: key === "extra"
+				? "json"
+				: "number";
 
 /** The server's values read when the screen opened, per session: the terminal reads them once per screen too. */
 const servers = new WeakMap<AgentSession, { key: string; values: ServerValues | undefined }>();

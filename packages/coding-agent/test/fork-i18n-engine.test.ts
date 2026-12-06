@@ -109,7 +109,7 @@ describe("fork: French engine interface", () => {
 		await harness.session.prompt("/undo");
 		expect(confirm).toHaveBeenCalledWith(
 			"Annuler le tour 1 ?",
-			expect.stringContaining("Les changements faits par les commandes bash ne sont pas suivis."),
+			expect.stringContaining("les fichiers modifiés par des commandes sont listés dans /files mais pas restaurés."),
 			undefined,
 		);
 		expect(readFileSync(join(harness.tempDir, "copy.txt"), "utf8")).toBe("keep");

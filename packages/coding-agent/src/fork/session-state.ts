@@ -145,7 +145,11 @@ export default function sessionState(pi: ExtensionAPI) {
 	const show = (ctx: ExtensionContext, onlyIfInterrupted = false) => {
 		const entries = ctx.sessionManager.getBranch();
 		// On resume, only a session whose last turn was cut short: an old orphan call is history, left to /state.
-		if (onlyIfInterrupted && lastTurnStatus(entries, findInterruptedCalls(entries)) !== "interrupted") {
+		// fork: a /reload during a turn is not a resume; its running tool has no result yet.
+		if (
+			onlyIfInterrupted &&
+			(!ctx.isIdle() || lastTurnStatus(entries, findInterruptedCalls(entries)) !== "interrupted")
+		) {
 			// Another session of the same engine (/new, /resume): the previous one's card no longer applies.
 			clearSent();
 			return;

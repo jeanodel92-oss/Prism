@@ -10,16 +10,30 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Api, Model, OpenAICompletionsCompat } from "@earendil-works/pi-ai";
+import {
+	type Api,
+	getSupportedThinkingLevels,
+	type Model,
+	type ModelThinkingLevel,
+	type OpenAICompletionsCompat,
+	type ThinkingLevelMap,
+} from "@earendil-works/pi-ai";
 import { getModelsPath } from "../config.ts";
 import type { ExtensionAPI } from "../core/extensions/types.ts";
 import type { ModelRegistry } from "../core/model-registry.ts";
-import { type DetectedModel, detectCapabilities, SAMPLING_KEYS } from "./capabilities.ts";
+import { type DetectedModel, detectCapabilities, SAMPLING_KEYS, thinkingLevelNames } from "./capabilities.ts";
 import { capabilitiesPath, readCapabilities, type StoredCapabilities, writeToolCalls } from "./capability-store.ts";
 import { syncCompatibleServer } from "./compatible-server.ts";
 import { lockForkFile } from "./file-lock.ts";
 import { fill, t } from "./i18n/index.ts";
 import { removeServer, removeServerModel, serverModelIds } from "./remove-server-model.ts";
+import {
+	applyReplacement,
+	followServerChange,
+	forgetModels,
+	forgottenNote,
+	offerStaleEntries,
+} from "./saved-models.ts";
 import { writeFileAtomicSync } from "./secrets/atomic-write.ts";
 import { modelPagesSection, modelRowId } from "./settings-model-page.ts";
 import { modelKey } from "./settings-models.ts";
@@ -33,6 +47,8 @@ export type SettingKey =
 	/** fork: tool-result images inside the tool message, `compat.supportsImagesInToolResults`. */
 	| "toolImages"
 	| "reasoning"
+	/** fork: the thinking levels offered and the value each one sends, the model's `thinkingLevelMap`. */
+	| "thinkingLevels"
 	/** fork: one budget for every thinking level, stored as the model's `thinkingBudgets`. */
 	| "thinkingBudget"
 	| (typeof SAMPLING_KEYS)[number]
@@ -75,6 +91,7 @@ const LABELS: Record<RowKey, string> = {
 	vision: "Images",
 	toolImages: "Images from tools",
 	reasoning: "Thinking",
+	thinkingLevels: "Thinking levels",
 	thinkingBudget: "Thinking budget",
 	tools: "Tool calls",
 	temperature: "Temperature",
@@ -222,6 +239,7 @@ async function editModelCorrection(
 export function parseSettingValue(key: RowKey, text: string): SettingValue | Error {
 	if (key === "name") return text.trim() || new Error(t("Type a name."));
 	if (key === "extra") return parseExtra(text);
+	if (key === "thinkingLevels") return parseThinkingLevels(text);
 	const value = text.trim().toLowerCase();
 	if (key === "vision" || key === "toolImages" || key === "reasoning" || key === "tools") {
 		if (["yes", "on", "true", "oui"].includes(value)) return true;
@@ -256,6 +274,74 @@ function parseExtra(text: string): Json | Error {
 	const named = Object.keys(object).find((name) => SAMPLING.has(name));
 	if (named) return new Error(`${named}: ${t("it has its own row.")}`);
 	return object;
+}
+
+const THINKING_LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * fork: the levels to offer, as typed: `off=none low high`. A level alone keeps the value
+ * Prism sends for it now; `level=value` sends that value; a level left out is hidden. Gives `{ off: "none", low: true }`.
+ */
+function parseThinkingLevels(text: string): Json | Error {
+	const expected = new Error(
+		t("Type the levels to offer, for example: off=none low high. A level left out is hidden."),
+	);
+	const levels: Json = {};
+	for (const part of text.trim().split(/[\s,]+/)) {
+		const match = /^([a-z]+)(?:=([\w.:-]+))?$/i.exec(part);
+		const level = match?.[1]?.toLowerCase();
+		if (!match || !level || !(THINKING_LEVELS as readonly string[]).includes(level)) return expected;
+		levels[level] = match[2] ?? true;
+	}
+	return levels;
+}
+
+/**
+ * The `thinkingLevelMap` correction for what `parseThinkingLevels` read, against the model as Prism uses it now. A level
+ * alone keeps its current value; one with no value yet sends its own name when it was hidden (or is xhigh or max, which
+ * pi offers only with a value), else stays unset so pi's own handling applies. Off has no name to send: a hidden off
+ * needs its value typed.
+ */
+export function thinkingLevelMapFor(model: Model<Api>, typed: Json): ThinkingLevelMap {
+	const map: ThinkingLevelMap = {};
+	for (const level of THINKING_LEVELS) {
+		const wanted = typed[level];
+		const current = model.thinkingLevelMap?.[level];
+		if (wanted === undefined) map[level] = null;
+		else if (typeof wanted === "string") map[level] = wanted;
+		else if (typeof current === "string") map[level] = current;
+		else if (current === null || level === "xhigh" || level === "max") {
+			if (level === "off")
+				throw new Error(t("Off is hidden for this model: type the value to send, for example off=none."));
+			map[level] = level;
+		}
+	}
+	return map;
+}
+
+/** `off=none low high`: each level offered, with the value it sends when that is not its own name. */
+function formatThinkingLevels(levels: readonly string[], map: ThinkingLevelMap | undefined): string {
+	return levels
+		.map((level) => {
+			const value = map?.[level as ModelThinkingLevel];
+			return typeof value === "string" && value !== level ? `${level}=${value}` : level;
+		})
+		.join(" ");
+}
+
+/**
+ * fork: writes the model's `thinkingLevelMap` correction as the per-level page built it (undefined
+ * removes it); settings-thinking-levels-page.ts.
+ */
+export async function writeThinkingLevelMap(
+	modelsPath: string,
+	model: Model<Api>,
+	map: ThinkingLevelMap | undefined,
+): Promise<void> {
+	await editModelCorrection(modelsPath, model.provider, model.id, (override) => {
+		if (map) override.thinkingLevelMap = map;
+		else delete override.thinkingLevelMap;
+	});
 }
 
 /** One number when every level has the same budget, else the budget of each level. */
@@ -328,6 +414,15 @@ export function settingRows(
 			server: server ? serverYesNo(server.reasoning) : undefined,
 			prism: yesNo(model.reasoning),
 			corrected: correction.reasoning !== undefined,
+		},
+		{
+			key: "thinkingLevels",
+			label: t(LABELS.thinkingLevels),
+			server: server?.thinking
+				? formatThinkingLevels(thinkingLevelNames(server.thinking), server.thinking.levels)
+				: undefined,
+			prism: formatThinkingLevels(getSupportedThinkingLevels(model), model.thinkingLevelMap),
+			corrected: correction.thinkingLevelMap !== undefined,
 		},
 		{
 			key: "thinkingBudget",
@@ -425,8 +520,19 @@ export async function readServer(
 	if (!baseUrl) return undefined;
 	const auth = await registry.getApiKeyAndHeaders(model);
 	const apiKey = auth.ok && auth.apiKey !== "none" ? auth.apiKey : undefined;
-	const detected = await detectCapabilities(baseUrl, [model.id], apiKey);
-	return { kind: detected.kind, model: detected.models[0] };
+	const detected = await detectCapabilities(baseUrl, [model.id], apiKey, undefined, { probeThinking: false });
+	const found = detected.models[0];
+	if (detected.kind !== "vLLM" || !found) return { kind: detected.kind, model: found };
+	// fork: vLLM's thinking is not probed here; the last detection (/login, list update) says it.
+	const stored = readCapabilities(capabilitiesPath(dirname(modelsPath)), model.provider, model.id);
+	return {
+		kind: detected.kind,
+		model: {
+			...found,
+			reasoning: stored?.reasoning ?? found.reasoning,
+			...(stored?.thinking ? { thinking: { levels: stored.thinking } } : {}),
+		},
+	};
 }
 
 /**
@@ -444,6 +550,11 @@ export async function saveSetting(
 		await writeToolCalls(paths.capabilitiesFile, model.provider, model.id, value as boolean | undefined);
 		return undefined;
 	}
+	if (key === "thinkingLevels") {
+		const map = value === undefined ? undefined : thinkingLevelMapFor(model, value as Json);
+		await writeThinkingLevelMap(paths.modelsPath, model, map);
+		return undefined;
+	}
 	if (key === "thinkingBudget") {
 		const field = value === undefined ? undefined : budgetField(model, serverKind);
 		const known = field === "unknown" ? undefined : field;
@@ -456,10 +567,23 @@ export async function saveSetting(
 
 const SECTION_OWNER = "model-settings";
 
+/**
+ * fork: whether the start already named the saved list's entries that match nothing.
+ * Once per process: /new loads the extensions again, and asking again at each new conversation would nag about a
+ * server that is only switched off.
+ */
+export const staleOffer = { done: false };
+
 export default function modelSettings(pi: ExtensionAPI) {
 	// fork: each model's page in the Models domain of /settings, while the session runs.
 	let section: SettingsSection | undefined;
 	pi.on("session_start", (_event, ctx) => {
+		// Inside the interface (the terminal and the window), with the offer to remove them. Never awaited: the
+		// question does not hold the start.
+		if (!staleOffer.done && ctx.hasUI) {
+			staleOffer.done = true;
+			void offerStaleEntries(ctx.savedModels, ctx.modelRegistry.getAvailable(), ctx.ui).catch(() => undefined);
+		}
 		const modelsPath = getModelsPath();
 		section = modelPagesSection({
 			modelsPath,
@@ -485,6 +609,20 @@ export default function modelSettings(pi: ExtensionAPI) {
 				const apiKey = auth.ok && auth.apiKey !== "none" ? auth.apiKey : undefined;
 				const { added, removed, updated } = await syncCompatibleServer(modelsPath, model.provider, apiKey);
 				await ctx.modelRegistry.refresh({ allowNetwork: false });
+				// fork: the saved list, the default and the conversation's model follow.
+				const saved = ctx.savedModels;
+				const follow = followServerChange({
+					providerId: model.provider,
+					removed,
+					added,
+					saved,
+					models: ctx.modelRegistry.getAll(),
+					available: ctx.modelRegistry.getAvailable(),
+					current: ctx.model,
+				});
+				const replaced = follow.replacement
+					? await applyReplacement(follow.replacement, saved, (chosen) => pi.setModel(chosen))
+					: "";
 				const message =
 					added.length === 0 && removed.length === 0 && updated.length === 0
 						? t("The server's model list has not changed.")
@@ -492,11 +630,24 @@ export default function modelSettings(pi: ExtensionAPI) {
 								added.length > 0 ? fill("Added: {0}.", added.join(", ")) : "",
 								removed.length > 0 ? fill("Removed: {0}.", removed.join(", ")) : "",
 								updated.length > 0 ? fill("Updated from the server: {0}.", updated.join(", ")) : "",
+								replaced,
 							]
 								.filter(Boolean)
 								.join(" ");
 				ctx.ui.notify(message, "info");
-				return { message, gone: removed.includes(model.id) };
+				const pending = follow.pending;
+				return {
+					message,
+					...(pending
+						? {
+								choice: {
+									...pending,
+									apply: (chosen: Model<Api>) =>
+										applyReplacement({ ...pending, model: chosen }, saved, (next) => pi.setModel(next)),
+								},
+							}
+						: {}),
+				};
 			},
 			remove: async (model, server) => {
 				let serverRemoved = server;
@@ -505,6 +656,12 @@ export default function modelSettings(pi: ExtensionAPI) {
 				// Its saved key goes with the server, as /logout removes it.
 				if (serverRemoved) await ctx.modelRegistry.logout(model.provider);
 				await ctx.modelRegistry.refresh({ allowNetwork: false });
+				// fork: the saved model list loses what designated only this.
+				forgetModels(
+					ctx.savedModels,
+					serverRemoved ? { provider: model.provider } : { provider: model.provider, ids: [model.id] },
+					ctx.modelRegistry.getAvailable(),
+				);
 				const current = ctx.model;
 				const inUse =
 					current !== undefined &&
@@ -519,6 +676,25 @@ export default function modelSettings(pi: ExtensionAPI) {
 							)
 						: fill("Removed {0}.", modelKey(model));
 				const message = inUse ? `${done} ${t("This conversation keeps it until you choose another model.")}` : done;
+				ctx.ui.notify(message, "info");
+				return message;
+			},
+			// fork: the provider's page logs out of a built-in provider, as /logout.
+			loggedIn: (provider) => ctx.modelRegistry.getProviderAuthStatus(provider).source === "stored",
+			logout: async (provider) => {
+				const name = ctx.modelRegistry.getProviderDisplayName(provider);
+				const sample = ctx.modelRegistry.getAll().find((model) => model.provider === provider);
+				const oauth = sample !== undefined && ctx.modelRegistry.isUsingOAuth(sample);
+				await ctx.modelRegistry.logout(provider);
+				const removed = forgetModels(ctx.savedModels, { provider }, ctx.modelRegistry.getAvailable());
+				const message = `${
+					oauth
+						? fill("Logged out of {0}", name)
+						: fill(
+								"Removed stored API key for {0}. Environment variables and models.json config are unchanged.",
+								name,
+							)
+				}${forgottenNote(removed)}`;
 				ctx.ui.notify(message, "info");
 				return message;
 			},

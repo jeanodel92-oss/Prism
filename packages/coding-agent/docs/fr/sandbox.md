@@ -6,7 +6,7 @@ La sandbox fonctionne avec l’[étape de permissions](permissions.md) : celle-c
 
 ## Quand les commandes passent par la sandbox
 
-Par défaut, les commandes s’exécutent dans la sandbox dans les [modes de permissions](permissions.md#modes) `safe`, `ask` et `broad`, et hors d’elle en `unrestricted`. **/settings › Permissions et sandbox › Dans les modes** change cela pour chaque mode, y compris pour l’activer en `unrestricted`.
+Par défaut, les commandes s’exécutent dans la sandbox dans les [modes de permissions](permissions.md#modes) `safe`, `ask` et `broad`, et hors d’elle en `unrestricted`. **/settings › Permissions et sandbox › Sandbox** change cela : un interrupteur pour le mode courant en interface simple, un par mode en interface avancée, y compris pour l’activer en `unrestricted`.
 
 La sandbox couvre :
 

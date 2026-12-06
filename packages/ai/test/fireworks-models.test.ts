@@ -161,28 +161,27 @@ describe("Fireworks models", () => {
 	});
 
 	const nemotron = catalogModel<"anthropic-messages">("fireworks", "accounts/fireworks/models/nemotron-3-ultra-nvfp4");
-	it.skipIf(!nemotron)(
-		"keeps toggle-only Messages models without a verified fallback on budget-based thinking",
-		async () => {
-			const model = nemotron!;
-			expect(model.compat?.forceAdaptiveThinking).toBeUndefined();
-			let payload: Record<string, unknown> | undefined;
-			await streamSimple(
-				model,
-				{ messages: [{ role: "user", content: "test", timestamp: 0 }] },
-				{
-					apiKey: "test-fireworks-key",
-					reasoning: "high",
-					onPayload: (value) => {
-						payload = value as Record<string, unknown>;
-						throw new Error("payload captured");
-					},
+	// fork: upstream's version (2026-12): the live catalog no longer lists toggle-only Messages models.
+	it("keeps non-adaptive Messages models on budget-based thinking", async () => {
+		// Use a fixed fixture: the live catalog no longer lists toggle-only Messages models.
+		const model = createFireworksModel();
+		expect(model.compat?.forceAdaptiveThinking).toBeUndefined();
+		let payload: Record<string, unknown> | undefined;
+		await streamSimple(
+			model,
+			{ messages: [{ role: "user", content: "test", timestamp: 0 }] },
+			{
+				apiKey: "test-fireworks-key",
+				reasoning: "high",
+				onPayload: (value) => {
+					payload = value as Record<string, unknown>;
+					throw new Error("payload captured");
 				},
-			).result();
-			expect(payload?.thinking).toEqual({ type: "enabled", budget_tokens: 16384, display: "summarized" });
-			expect(payload?.output_config).toBeUndefined();
-		},
-	);
+			},
+		).result();
+		expect(payload?.thinking).toEqual({ type: "enabled", budget_tokens: 16384, display: "summarized" });
+		expect(payload?.output_config).toBeUndefined();
+	});
 
 	it("resolves FIREWORKS_API_KEY from the environment", () => {
 		process.env.FIREWORKS_API_KEY = "test-fireworks-key";

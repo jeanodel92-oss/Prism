@@ -48,6 +48,7 @@ import {
 	selectModelAfterLogin,
 } from "./login-operations.ts";
 import { type NativeAction, NativeFlow, showNativeFlow } from "./native-flow.ts";
+import { sessionSavedModels } from "./saved-models.ts";
 
 type Link = { url: string; label?: string };
 type Choice = { id: string; label: string; description?: string };
@@ -595,7 +596,7 @@ class LoginRun {
 		const option = options.find((candidate) => `${candidate.id}:${candidate.authType}` === id);
 		if (!option) return;
 		this.view.busy(t("Logout"), []);
-		const result = await logoutProvider(this.runtime, option);
+		const result = await logoutProvider(this.runtime, option, sessionSavedModels(this.session));
 		if ("error" in result) this.ctx.ui.notify(result.error, "error");
 		else this.ctx.ui.notify(result.message, "info");
 	}

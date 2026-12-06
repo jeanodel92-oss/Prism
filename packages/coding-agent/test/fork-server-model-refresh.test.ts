@@ -15,6 +15,7 @@ import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { capabilitiesPath, recordDetection } from "../src/fork/capability-store.ts";
 import { writeCompatibleServer } from "../src/fork/compatible-server.ts";
 import { setLanguage } from "../src/fork/i18n/index.ts";
+import type { SavedModelsAccess } from "../src/fork/saved-models.ts";
 import {
 	describeServerChange,
 	isModelNotFoundError,
@@ -132,13 +133,36 @@ describe("fork: a server's model list read again by itself", () => {
 		return new ModelRegistry(runtime);
 	}
 
-	/** Loads the extension against a fake pi with its own process state. */
-	function load(registry: ModelRegistry, options: { hasUI?: boolean; timeoutMs?: number } = {}) {
+	/**
+	 * Loads the extension against a fake pi with its own process state. `saved` is the session's saved model
+	 * list and default (`ctx.savedModels`), `select` answers the choice of a replacement.
+	 */
+	function load(
+		registry: ModelRegistry,
+		options: {
+			hasUI?: boolean;
+			timeoutMs?: number;
+			patterns?: string[];
+			defaultModel?: { provider: string; id: string };
+			select?: (title: string, options: string[]) => Promise<string | undefined>;
+		} = {},
+	) {
 		const handlers = new Map<string, Handler>();
 		const state: RefreshState = { inFlight: new Map() };
 		const notes: { text: string; type: string | undefined }[] = [];
-		const scoped: string[] = [];
 		const selected: Model<any>[] = [];
+		const saved = { patterns: options.patterns, default: options.defaultModel };
+		const savedModels: SavedModelsAccess = {
+			enabledModels: () => saved.patterns,
+			setEnabledModels: (patterns) => {
+				saved.patterns = patterns && patterns.length > 0 ? [...patterns] : undefined;
+			},
+			defaultModel: () => saved.default,
+			setDefaultModel: (provider, id) => {
+				saved.default = { provider, id };
+			},
+		};
+		const select = vi.fn(options.select ?? (async () => undefined));
 		serverModelRefresh(
 			state,
 			options.timeoutMs,
@@ -151,16 +175,19 @@ describe("fork: a server's model list read again by itself", () => {
 		} as unknown as ExtensionAPI);
 		const ctx = {
 			hasUI: options.hasUI ?? true,
-			ui: { notify: (text: string, type?: string) => notes.push({ text, type }) },
+			ui: { notify: (text: string, type?: string) => notes.push({ text, type }), select },
 			modelRegistry: registry,
 			model: registry.find("localai", OLD),
-			addToScope: (models: readonly { provider: string; id: string }[]) =>
-				scoped.push(...models.map((model) => `${model.provider}/${model.id}`)),
+			savedModels,
 		} as unknown as ExtensionContext;
 		const fire = (event: string, payload: Record<string, unknown> = {}) =>
 			handlers.get(event)!({ type: event, ...payload }, ctx);
-		const settled = () => Promise.all([state.startup, ...state.inFlight.values()]);
-		return { state, notes, scoped, selected, fire, settled };
+		const settled = async () => {
+			await Promise.all([state.startup, ...state.inFlight.values()]);
+			// The choice of a replacement is asked after the notice, without holding the reading.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+		return { state, notes, saved, select, selected, fire, settled };
 	}
 
 	const listedModels = () =>
@@ -170,7 +197,9 @@ describe("fork: a server's model list read again by itself", () => {
 
 	it("at start, adds the new model, removes the old one, reloads the list and says it once", async () => {
 		const registry = await addServer();
-		const { notes, scoped, fire, settled, state } = load(registry);
+		const { notes, saved, selected, fire, settled, state } = load(registry, {
+			patterns: [`localai/${OLD}`, "other/model"],
+		});
 		// The handler returns before the server answers: the start does not wait.
 		expect(fire("session_start", { reason: "startup" })).toBeUndefined();
 		expect(state.startup).toBeDefined();
@@ -179,19 +208,22 @@ describe("fork: a server's model list read again by itself", () => {
 		expect(listedModels()).toEqual([NEW]);
 		expect(registry.find("localai", NEW)).toBeDefined();
 		expect(registry.find("localai", OLD)).toBeUndefined();
-		// maintainer's QA, 2026-11-22: the new model joins a narrowed scope (/scoped-models), not only the list.
-		expect(scoped).toEqual([`localai/${NEW}`]);
+		// the removed model leaves the saved list (/scoped-models), the new one takes its
+		// place there, and the server's only model replaces the conversation's.
+		expect(saved.patterns).toEqual(["other/model", `localai/${NEW}`]);
+		expect(selected.map((model) => model.id)).toEqual([NEW]);
 		expect(notes).toEqual([
 			{
-				text: `localai: added ${NEW}; removed ${OLD}. ${OLD}, the current model, is no longer on the server: choose another with /model.`,
-				type: "warning",
+				text: `localai: added ${NEW}; removed ${OLD}. ${OLD} is no longer on the server: localai/${NEW} replaces it in this conversation.`,
+				type: "info",
 			},
 		]);
 
 		// A new session in the same process is not a new start.
 		fire("session_start", { reason: "new" });
 		await settled();
-		expect(listRequests).toBe(1);
+		// One reading: the list, then detection's look at it for vLLM's marks.
+		expect(listRequests).toBe(2);
 		expect(notes).toHaveLength(1);
 	});
 
@@ -241,17 +273,20 @@ describe("fork: a server's model list read again by itself", () => {
 	});
 
 	it("two engines starting together write the change once and only one of them announces it", async () => {
-		const first = load(await addServer());
-		const second = load(await engine());
+		const first = load(await addServer(), { patterns: [`localai/${OLD}`] });
+		const second = load(await engine(), { patterns: [`localai/${OLD}`] });
 		first.fire("session_start", { reason: "startup" });
 		second.fire("session_start", { reason: "startup" });
 		await Promise.all([first.settled(), second.settled()]);
 
 		expect(listedModels()).toEqual([NEW]);
-		expect(first.notes.length + second.notes.length).toBe(1);
-		// Each engine's session takes the new model in, whichever wrote it.
-		expect(first.scoped).toEqual([`localai/${NEW}`]);
-		expect(second.scoped).toEqual([`localai/${NEW}`]);
+		const texts = [...first.notes, ...second.notes].map((note) => note.text);
+		expect(texts.filter((text) => text.startsWith("localai: added"))).toHaveLength(1);
+		// Each engine's session follows, whichever wrote the change: its list and its model, said in that session.
+		expect(texts.filter((text) => text.endsWith("replaces it in this conversation."))).toHaveLength(2);
+		expect(first.saved.patterns).toEqual([`localai/${NEW}`]);
+		expect(second.saved.patterns).toEqual([`localai/${NEW}`]);
+		expect([...first.selected, ...second.selected].map((model) => model.id)).toEqual([NEW, NEW]);
 	});
 
 	it("a server that is down, refuses or never answers changes nothing and says nothing", async () => {
@@ -327,21 +362,69 @@ describe("fork: a server's model list read again by itself", () => {
 		fire("session_start", { reason: "startup" });
 		await settled();
 		expect(listRequests).toBe(0);
+		expect(failed.model).toBe(OLD);
 
 		// Another failure is not about the model: the list is not read.
 		fire("message_end", { message: { ...failed, errorMessage: "500 Internal Server Error" } });
 		await settled();
 		expect(listRequests).toBe(0);
 
-		// The request just reached the server, so the offline switch does not stop this reading.
+		// The request just reached the server, so the offline switch does not stop this reading. One reading: the
+		// list, then detection's look at it for vLLM's marks.
 		fire("message_end", { message: failed });
 		await settled();
-		expect(listRequests).toBe(1);
+		expect(listRequests).toBe(2);
 		expect(listedModels()).toEqual([NEW]);
 		expect(registry.find("localai", NEW)).toBeDefined();
 		expect(notes.map((note) => note.text)).toEqual([
-			`localai: added ${NEW}; removed ${OLD}. ${OLD}, the current model, is no longer on the server: choose another with /model.`,
+			`The server localai does not know ${OLD}: Prism reads its model list again.`,
+			`localai: added ${NEW}; removed ${OLD}. ${OLD} is no longer on the server: localai/${NEW} replaces it in this conversation.`,
 		]);
+
+		// once per model and session; a new session may read it again.
+		fire("message_end", { message: failed });
+		await settled();
+		expect(listRequests).toBe(2);
+		expect(notes).toHaveLength(2);
+		fire("session_start", { reason: "new" });
+		fire("message_end", { message: failed });
+		await settled();
+		expect(listRequests).toBe(4);
+	});
+
+	// maintainer's QA of fork.12.7, point 2: the server now serves several models.
+	it("asks which model replaces the conversation's and the default, and leaves them on Esc", async () => {
+		listing = [NEW, "third-model"];
+		const registry = await addServer();
+		const chosen = load(registry, {
+			patterns: [`localai/${OLD}`],
+			defaultModel: { provider: "localai", id: OLD },
+			select: async (_title, options) => options.find((option) => option.endsWith("third-model")),
+		});
+		chosen.fire("session_start", { reason: "startup" });
+		await chosen.settled();
+		expect(chosen.select).toHaveBeenCalledWith(
+			`${OLD} is no longer on the server. Which model replaces it, as the default and in this conversation?`,
+			[`localai/${NEW}`, "localai/third-model"],
+		);
+		expect(chosen.saved.default).toEqual({ provider: "localai", id: "third-model" });
+		expect(chosen.selected.map((model) => model.id)).toEqual(["third-model"]);
+		expect(chosen.saved.patterns).toEqual([`localai/${NEW}`, "localai/third-model"]);
+		expect(chosen.notes.map((note) => note.text)).toEqual([
+			`localai: added ${NEW}, third-model; removed ${OLD}. ${OLD}, the current and default model, is no longer on the server: choose another with /model.`,
+			`${OLD} is no longer on the server: localai/third-model replaces it as the default model and in this conversation.`,
+		]);
+
+		// Esc: both stay as they are, and the notice already said to choose another.
+		const back = await addServer();
+		const declined = load(back, { defaultModel: { provider: "localai", id: OLD } });
+		declined.fire("session_start", { reason: "startup" });
+		await declined.settled();
+		expect(declined.select).toHaveBeenCalledTimes(1);
+		expect(declined.saved.default).toEqual({ provider: "localai", id: OLD });
+		expect(declined.selected).toEqual([]);
+		expect(declined.notes).toHaveLength(1);
+		expect(declined.notes[0]!.type).toBe("warning");
 	});
 
 	it("recognises the usual wordings of a missing model, and not other failures", () => {

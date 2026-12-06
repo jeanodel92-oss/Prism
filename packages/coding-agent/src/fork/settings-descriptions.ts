@@ -71,6 +71,9 @@ export const SETTING_DESCRIPTIONS: Record<string, string> = {
 	"default-thinking":
 		"How much the model thinks before answering, for new sessions and this one. Higher levels may take longer and cost more. A model's own level, below, wins.",
 	"scoped-models": "Which models Ctrl+P cycles through (also /scoped-models).",
+	// fork.
+	"compact-tool-instructions":
+		"Sends each tool's rules with the tool and shorter tool descriptions: the first request is about a fifth smaller. Turn it off to send the full wording.",
 	"anthropic-extra-usage":
 		"Warn when using an Anthropic subscription may incur extra charges. This warning does not block extra charges.",
 };
@@ -91,6 +94,9 @@ export const EXTENSION_DESCRIPTIONS: Record<string, string> = {
 		"/browser: the agent opens and uses web pages in your own browser, in tabs of its own, through the Prism extension.",
 	desktop:
 		"/desktop: the agent uses graphical programs on a desktop of its own, with its own pointer and keyboard, apart from yours. Needs labwc.",
+	// fork.
+	"symbol-edit":
+		"Lets the model list a file's functions and classes and replace or add one by name (outline, edit_symbol and insert_symbol tools), without copying the old text.",
 	"user-desktop":
 		"The agent may use your own screen, pointer and keyboard when you ask it to and agree in Prism's dialog, until you take them back (your shortcut, or moving the mouse). Needs Hyprland, GNOME or KDE.",
 	"generated-ui":
@@ -165,6 +171,7 @@ export const EXTENSION_LABELS: Record<string, string> = {
 	browser: "Your browser (Prism extension)",
 	desktop: "The agent's own desktop",
 	"user-desktop": "Your desktop",
+	"symbol-edit": "Edit code by symbol",
 	"generated-ui": "Tables, charts and forms",
 	"config-tool": "Settings changed by the model",
 	"pi-lsp": "Code checks (language servers)",

@@ -55,6 +55,9 @@ function addFileOp(toolName: string, args: Record<string, unknown> | undefined, 
 			fileOps.written.add(path);
 			break;
 		case "edit":
+		// fork: the symbol tools edit a file too.
+		case "edit_symbol":
+		case "insert_symbol":
 			fileOps.edited.add(path);
 			break;
 	}

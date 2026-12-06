@@ -30,6 +30,8 @@ Exécutez `/model` pour rechercher les modèles disponibles. Le sélecteur affic
 
 Exécutez `/thinking` pour choisir le niveau de réflexion du modèle actuel. Appuyez sur `Ctrl+S` pour enregistrer le niveau de démarrage. Prism ne propose que les niveaux pris en charge par le modèle choisi.
 
+Pour changer les niveaux qu'un modèle propose, ouvrez sa page dans `/settings` › Modèles (ou lancez `/model-settings`) et ouvrez **Niveaux de réflexion** : une ligne par niveau, chacun **Proposé** ou masqué, avec la **Valeur envoyée** au serveur pour lui (vide : retour à la valeur détectée). **Niveaux d'origine** retire vos modifications des niveaux. Sans la fenêtre des réglages (RPC), `/model-settings` les prend tapés, chacun suivi au besoin de sa valeur, par exemple `off=none low high` : un niveau absent est masqué, un niveau seul garde sa valeur. Votre choix est enregistré comme correction dans `models.json` (`modelOverrides`) et survit à la détection suivante du serveur. **Retirer mes modifications pour ce modèle** revient aux niveaux détectés.
+
 `Ctrl+P` parcourt les modèles disponibles. Utilisez `/scoped-models` pour régler et enregistrer cette sélection, ou configurez des motifs de modèles dans [Réglages](settings.md#model-cycling).
 
 Après `/login`, quand un fournisseur propose des modèles sortis plus de six mois avant son plus récent, ou des modèles qu'il a déclarés obsolètes, Prism affiche la liste de ses modèles avec les récents cochés. Les modèles cochés sont enregistrés comme une sélection de `/scoped-models` ; échap les garde tous.
@@ -43,6 +45,8 @@ Prism s’intègre directement au routeur llama.cpp. Le routeur détecte les fic
 Suivez la page [Modèles locaux avec llama.cpp](llama-cpp.md) pour démarrer le serveur, organiser les modèles, les télécharger et résoudre les problèmes de connexion.
 
 Pour Ollama, LM Studio, vLLM, SGLang et les autres serveurs compatibles, [configurez un point de terminaison compatible](#configurer-un-point-de-terminaison-compatible) dans `models.json`.
+
+`/login` › serveur compatible ajoute un tel serveur depuis son adresse et lit ce qu'il dit de chaque modèle. Pour vLLM, Prism prend la taille de contexte dans `max_model_len`, envoie `reasoning_effort: "none"` quand la réflexion est désactivée, et ne propose que les niveaux de réflexion que le modèle distingue vraiment : il fait rendre une courte conversation par niveau à l'adresse `/tokenize` du serveur, qui ne fait pas tourner le modèle, et compare les résultats. **Mettre à jour la liste des modèles du serveur**, sur la page du serveur dans `/settings` › Modèles, les relit.
 
 ## Configurer un point de terminaison compatible
 

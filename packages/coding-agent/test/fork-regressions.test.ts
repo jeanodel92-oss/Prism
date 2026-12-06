@@ -1,11 +1,21 @@
 // fork: regression tests for behaviours the fork changes on purpose. Each one
 // fails when the change it protects is reverted.
 import { execFileSync } from "node:child_process";
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Component, Container, setKeybindings } from "@earendil-works/pi-tui";
+import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A branded build (prism) reads its name from package.json at runtime; mock the result.
@@ -962,5 +972,29 @@ describe("fork: pi's leftovers are gone", () => {
 		expect(source("core/settings-manager.ts")).not.toContain("enableAnalytics");
 		expect(source("cli/startup-ui.ts")).not.toContain("FirstTimeSetup");
 		expect(source("main.ts")).not.toContain("showFirstTimeSetup");
+	});
+});
+
+describe("fork: a settings save waits for another session's lock", () => {
+	it("keeps a setting saved while settings.json's lock is held longer than the synchronous retries", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "prism-settings-lock-")));
+		try {
+			const agentDir = join(root, "agent");
+			mkdirSync(agentDir);
+			writeFileSync(join(agentDir, "settings.json"), '{"language":"fr"}\n');
+			const settings = SettingsManager.create(join(root, "project"), agentDir);
+			// Another session's saves hold the lock for 600 ms; the save gave up after 10 tries 20 ms apart.
+			const release = lockfile.lockSync(join(agentDir, "settings.json"), { realpath: false });
+			setTimeout(release, 600);
+			settings.setTheme("light");
+			await settings.flush();
+			expect(settings.drainErrors()).toEqual([]);
+			expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"))).toEqual({
+				language: "fr",
+				theme: "light",
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

@@ -36,6 +36,7 @@
 	{ "do": "type", "text": "/settings" },
 	{ "do": "send" },
 	{ "do": "click", "selector": "#settings[open] .settings-section", "text": "Models" },
+	{ "do": "click", "selector": "#settings .settings-mode button", "text": "Advanced", "why": "the /scoped-models row is an advanced setting" },
 	{ "do": "click", "selector": "#settings-engine .native-menu button[data-item$=':command:scoped-models']", "why": "the Models domain's row opens the same screens" },
 	{ "do": "wait", "selector": "#settings[open]", "gone": true },
 	{ "do": "wait", "selector": ".panel.native-command:not(.closing) .panel-title", "text": "Model Configuration" },

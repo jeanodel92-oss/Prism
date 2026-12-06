@@ -54,6 +54,7 @@ export const MODULE_COMMANDS: Readonly<Record<string, readonly string[]>> = {
 	browser: ["browser"],
 	desktop: ["desktop"],
 	"user-desktop": [],
+	"symbol-edit": [],
 };
 
 /** The module a command belongs to, or undefined for a command of no module. */

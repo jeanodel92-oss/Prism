@@ -63,17 +63,23 @@ const MAX_VISIBLE_ROWS = 10;
 /** A titled list of choices opened from a setting (web search); Escape returns to the domain. */
 export class DomainSubmenu extends Container {
 	private settingsList: SettingsList;
+	private readonly description: Text;
+	private readonly describe: (() => string) | undefined;
 
+	/** fork: with `describe`, the description is read again at each draw, as the window does. */
 	constructor(
 		title: string,
 		description: string,
 		items: SettingItem[],
 		onChange: (id: string, value: string) => void | Promise<void>,
 		onClose: () => void,
+		describe?: () => string,
 	) {
 		super();
+		this.describe = describe;
 		this.addChild(new Text(theme.bold(theme.fg("accent", t(title))), 0, 0));
-		this.addChild(new Text(theme.fg("muted", t(description)), 0, 0));
+		this.description = new Text(theme.fg("muted", t(description)), 0, 0);
+		this.addChild(this.description);
 		this.settingsList = new SettingsList(
 			items,
 			Math.min(Math.max(items.length, 1), MAX_VISIBLE_ROWS),
@@ -82,6 +88,11 @@ export class DomainSubmenu extends Container {
 			onClose,
 		);
 		this.addChild(this.settingsList);
+	}
+
+	render(width: number): string[] {
+		if (this.describe) this.description.setText(theme.fg("muted", t(this.describe())));
+		return super.render(width);
 	}
 
 	handleInput(data: string): void {
@@ -107,7 +118,14 @@ export function pageComponent(page: SettingsPage): Component {
 				page.selectOptions,
 			);
 		case "rows":
-			return new DomainSubmenu(page.title, page.description, page.items, page.onChange, page.onClose);
+			return new DomainSubmenu(
+				page.title,
+				page.description,
+				page.items,
+				page.onChange,
+				page.onClose,
+				() => page.description,
+			);
 		case "text":
 			return new TextPage(page.title, page.lines, page.done);
 		case "input":

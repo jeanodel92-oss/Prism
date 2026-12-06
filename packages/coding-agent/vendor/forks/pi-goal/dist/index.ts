@@ -196,6 +196,9 @@ New goal: ${safeGoalMenuText(objective, 4e3)}`
       }
     }
     if (isRequestCurrent && !isRequestCurrent()) return;
+    // prism-fork: Plan and Goal never on together (see FORK.md).
+    if (!await prismMayStartGoal(ctx)) return;
+    if (isRequestCurrent && !isRequestCurrent()) return;
     const retainedOwner = this.runtime.ownsWorkflow(existingGoal);
     if (!this.runtime.acquireWorkflow(ctx.sessionManager)) return this.reportWorkflowBusy(ctx);
     const acquiredForRequest = !retainedOwner;
@@ -327,6 +330,9 @@ New goal: ${safeGoalMenuText(objective, 4e3)}`
       notifyTerminal(ctx.ui, `Goal token budget is still reached: ${formatBudget(this.runtime.activeGoal)}`, "warning");
       return;
     }
+    // prism-fork: Plan and Goal never on together (see FORK.md).
+    const resumingGoal = this.runtime.activeGoal;
+    if (!await prismMayStartGoal(ctx) || this.runtime.activeGoal !== resumingGoal) return;
     if (!this.runtime.acquireWorkflow(ctx.sessionManager)) {
       this.reportWorkflowBusy(ctx);
       return;
@@ -456,6 +462,8 @@ New goal: ${safeGoalMenuText(objective, 4e3)}`
     const previousStatus = currentGoal.status;
     const intendsActive = editedGoalStatus(previousStatus) === "active";
     const retainedOwner = this.runtime.ownsWorkflow(currentGoal);
+    // prism-fork: Plan and Goal never on together (see FORK.md).
+    if (intendsActive && !retainedOwner && (!await prismMayStartGoal(ctx) || this.runtime.activeGoal !== currentGoal)) return;
     if (intendsActive && !this.runtime.acquireWorkflow(ctx.sessionManager)) {
       this.reportWorkflowBusy(ctx);
       return;
@@ -1656,6 +1664,36 @@ function registerGoalRuntime(pi, options = {}) {
   registerGoalTools(pi, runtime);
   registerGoalCommand(pi, runtime, commands, options);
   registerGoalLifecycle(pi, runtime, runController, options);
+  prismRegisterGoalBridge(pi, runtime, commands);
+}
+// prism-fork: what Prism reads and runs to keep Plan and Goal apart and to start a goal from an
+// approved plan (src/fork/mode-exclusivity.ts). Published at each session start, removed at this instance's shutdown.
+// The goal tools are declared to the model only while a goal can use them (src/fork/mode-tools.ts).
+function prismRegisterGoalBridge(pi, runtime, commands) {
+  const bridge = {
+    current: () => runtime.activeGoal && runtime.activeGoal.status !== "complete" ? { text: runtime.activeGoal.text, status: runtime.activeGoal.status } : void 0,
+    clear: (ctx) => commands.clearGoal(ctx),
+    start: (objective, ctx) => commands.startGoal(objective, void 0, ctx)
+  };
+  pi.on("session_start", () => {
+    globalThis[Symbol.for("prism.goal")] = bridge;
+  });
+  pi.on("session_shutdown", () => {
+    if (globalThis[Symbol.for("prism.goal")] === bridge) delete globalThis[Symbol.for("prism.goal")];
+  });
+  pi.on("context_with_system", (event) => {
+    // budget_limited: the wrap-up may still call goal_complete.
+    const status = runtime.activeGoal?.status;
+    if (status === "active" || status === "budget_limited") return;
+    const messages = globalThis[Symbol.for("prism.hideModeTools")]?.(event.messages, [GOAL_COMPLETE_TOOL, GOAL_BLOCKED_TOOL, GOAL_WAIT_TOOL]);
+    return messages ? { messages } : void 0;
+  });
+}
+// prism-fork: Prism asks whether to leave Plan mode before a goal turns on. Without Prism, the
+// goal starts as published.
+async function prismMayStartGoal(ctx) {
+  const leave = globalThis[Symbol.for("prism.leaveOtherMode")];
+  return typeof leave === "function" ? leave("goal", ctx) : true;
 }
 function goal(pi, options = {}) {
   registerGoalRuntime(pi, options);

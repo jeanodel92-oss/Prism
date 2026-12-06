@@ -168,10 +168,11 @@ describe("fork: removing the default model offers another one", () => {
 
 	it("in the window: removing the server that holds the default offers the other providers' models", async () => {
 		const s = setup({ provider: "localai", id: "hy4-flash" });
-		const page = windowPage(pageOf(s.item("localai/qwen3.8-27b-fp8"))!("", () => {}));
+		// the server's removal is on the server's page (settings-provider-page.ts).
+		const page = windowPage(pageOf(s.item("localai"))!("", () => {}));
 		await choose(
 			pageOf(page.items.find((row) => row.id === "remove-server")!)!("", () => {}),
-			"remove",
+			"yes",
 		);
 		expect(page.description).toBe(
 			"Removed the server localai and its models. It was the default model for new conversations.",
@@ -189,8 +190,7 @@ describe("fork: removing the default model offers another one", () => {
 				closedWith = value;
 			});
 		const page = open();
-		// The actions are last: Up from the first row reaches "Remove the server…", once more "Remove this model…".
-		page.handleInput!(UP);
+		// The action is last: Up from the first row reaches "Remove this model…".
 		page.handleInput!(UP);
 		expect(stripAnsi(page.render(64).join("\n"))).toContain("→ Remove this model from Prism");
 		page.handleInput!(ENTER);
@@ -213,7 +213,6 @@ describe("fork: removing the default model offers another one", () => {
 			declinedWith = value;
 		});
 		again.handleInput!(UP);
-		again.handleInput!(UP);
 		again.handleInput!(ENTER);
 		again.handleInput!(ENTER);
 		await vi.waitFor(() => expect(again.render(64).join("\n")).toContain("Choose another default model"));
@@ -229,7 +228,6 @@ describe("fork: removing the default model offers another one", () => {
 			closedWith = value;
 		});
 		s.deps.models = () => [];
-		page.handleInput!(UP);
 		page.handleInput!(UP);
 		page.handleInput!(ENTER);
 		page.handleInput!(ENTER);

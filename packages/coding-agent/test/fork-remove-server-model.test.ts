@@ -64,7 +64,7 @@ describe("fork: removing a model or a server from models.json", () => {
 		expect(Object.keys(providers(path))).toEqual(["home", "anthropic"]);
 	});
 
-	it("offers the removals on the window page of a server's model only", async () => {
+	it("offers a model's removal on its window page, the server's on the server's page", async () => {
 		const path = modelsFile();
 		const model = (provider: string, id: string) =>
 			({
@@ -89,15 +89,24 @@ describe("fork: removing a model or a server from models.json", () => {
 		};
 		const section = modelPagesSection(deps);
 		const context = { advanced: () => false, requestRender: () => {} };
-		const [home, anthropic] = section.items(context as never);
+		const items = section.items(context as never);
+		// the server's row comes first, then the models; a built-in provider without a
+		// /logout to offer has no row.
+		expect(items.map((item) => item.id)).toEqual([
+			"provider:home",
+			"model:home/qwen-3.8-27b",
+			"model:anthropic/claude-opus-5",
+		]);
+		const [server, home, anthropic] = items;
 		const open = (item: typeof home) => {
 			const page = pageOf(item!)!("", () => {});
 			if (page.kind !== "rows") throw new Error(`expected rows, got ${page.kind}`);
 			return page;
 		};
 		const homePage = open(home);
-		expect(homePage.items.map((item) => item.id)).toEqual(expect.arrayContaining(["remove-model", "remove-server"]));
-		expect(homePage.items.find((item) => item.id === "remove-server")?.label).toBe(
+		expect(homePage.items.map((item) => item.id)).toContain("remove-model");
+		expect(homePage.items.map((item) => item.id)).not.toContain("remove-server");
+		expect(open(server).items.find((item) => item.id === "remove-server")?.label).toBe(
 			"Remove the server home and its 2 model(s)",
 		);
 		expect(open(anthropic).items.map((item) => item.id)).not.toContain("remove-model");

@@ -55,7 +55,7 @@ Some commands belong to a built-in module: they exist only while that module is 
 
 | Command | Description |
 |---|---|
-| `/undo` | Revert the file changes of the last model turn. Changes made by a shell command are not tracked |
+| `/undo` | Revert the file changes of the last model turn, those made by shell commands included. Inside a Git repository only, and not the files Git ignores; outside Git, `/files` lists what commands changed but `/undo` cannot restore it (`commandChanges` setting) |
 | `/checkpoints` | List file checkpoints and go back to one |
 | `/bg` | Show and manage background tasks (`Alt+J`) |
 | `/bg-clear` | Forget finished background tasks |

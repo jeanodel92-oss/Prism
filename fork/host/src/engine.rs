@@ -141,6 +141,7 @@ struct Tables {
 pub struct Hub {
     command: EngineCommand,
     env: Vec<(String, String)>,
+    unset: Vec<String>,
     next_process: AtomicU64,
     next_handle: AtomicU32,
     next_request: AtomicU64,
@@ -176,9 +177,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Hub {
     /// `env`: variables added to each engine's environment (the phone server tells its engines their screen is a phone).
     pub fn new(command: EngineCommand, env: Vec<(String, String)>) -> Arc<Self> {
+        Self::without(command, env, Vec::new())
+    }
+
+    /// As `new`, and `unset`: variables of this process the engines do not get (the window's own, for its web view).
+    pub fn without(command: EngineCommand, env: Vec<(String, String)>, unset: Vec<String>) -> Arc<Self> {
         Arc::new(Self {
             command,
             env,
+            unset,
             next_process: AtomicU64::new(1),
             next_handle: AtomicU32::new(1),
             next_request: AtomicU64::new(1),
@@ -310,6 +317,9 @@ impl Hub {
             args.extend(["--session".to_string(), path]);
         }
         let mut command = Command::new(&self.command.program);
+        for name in &self.unset {
+            command.env_remove(name);
+        }
         command
             .args(&args)
             .envs(self.env.iter().map(|(k, v)| (k, v)))

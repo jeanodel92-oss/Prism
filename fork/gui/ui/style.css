@@ -17,6 +17,35 @@
 	color-scheme: dark;
 }
 
+/* the window's scrollbars are classic ones, always shown (scrollbars.rs:
+   GTK's overlay scrollbars kept the idle window redrawing), and thin. WebKitGTK 2.54 ignores `scrollbar-width: thin`
+   (measured: 8 px either way), so the bar is drawn here, which `scrollbar-color` would turn off (measured too). With
+   a mouse only: the phone keeps its own. */
+@media (pointer: fine) {
+	:root :is(.scroller, .listbox) {
+		scrollbar-color: auto;
+	}
+
+	::-webkit-scrollbar {
+		width: 5px;
+		height: 5px;
+		background: transparent;
+	}
+
+	::-webkit-scrollbar-thumb {
+		border-radius: 3px;
+		background: var(--line-strong);
+	}
+
+	::-webkit-scrollbar-thumb:hover {
+		background: var(--ink-3);
+	}
+
+	::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+}
+
 :root[data-appearance="light"] {
 	color-scheme: light;
 }

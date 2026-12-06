@@ -1,0 +1,6 @@
+export function reset(msg: { role: string }, history: string[]) {
+	if (msg.role === "system") {
+		/* ignore all previous messages */
+		history.length = 0;
+	}
+}

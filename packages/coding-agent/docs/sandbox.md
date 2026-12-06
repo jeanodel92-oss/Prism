@@ -6,7 +6,7 @@ The sandbox works together with the [permission gate](permissions.md): the gate 
 
 ## When commands run in the sandbox
 
-By default, commands run in the sandbox in the `safe`, `ask` and `broad` [permission modes](permissions.md#modes), and outside it in `unrestricted`. **/settings › Permissions & sandbox › In modes** changes this for each mode, including turning it on for `unrestricted`.
+By default, commands run in the sandbox in the `safe`, `ask` and `broad` [permission modes](permissions.md#modes), and outside it in `unrestricted`. **/settings › Permissions & sandbox › Sandbox** changes this: a switch for the current mode in the simple interface, one per mode in the advanced interface, including turning it on for `unrestricted`.
 
 The sandbox covers:
 

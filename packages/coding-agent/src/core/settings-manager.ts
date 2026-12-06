@@ -16,6 +16,7 @@ import { type AnimationStyles, readAnimationStyles } from "../fork/animations.ts
 import { validateCompactionThresholdPercent } from "../fork/compaction-threshold.ts";
 import { realPath } from "../fork/real-path.ts";
 import { writeFileAtomicSync } from "../fork/secrets/atomic-write.ts";
+import { writeWhenUnlocked } from "../fork/settings-lock-wait.ts";
 // fork: global web search configuration.
 import { isWebSearchProvider, type WebSearchProvider } from "../fork/web-search-config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
@@ -295,6 +296,8 @@ export interface SettingsStorage {
 	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void;
 	/** fork: the content without waiting for the lock; see FileSettingsStorage.read. */
 	read?(scope: SettingsScope): string | undefined;
+	/** fork: whether another holder has the scope's lock now, without waiting (settings-lock-wait.ts). */
+	isLocked?(scope: SettingsScope): boolean;
 }
 
 export interface SettingsError {
@@ -364,6 +367,15 @@ export class FileSettingsStorage implements SettingsStorage {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 			throw error;
+		}
+	}
+
+	isLocked(scope: SettingsScope): boolean {
+		const path = scope === "global" ? this.globalSettingsPath : this.projectSettingsPath;
+		try {
+			return lockfile.checkSync(realPath(path), { realpath: false });
+		} catch {
+			return false;
 		}
 	}
 
@@ -745,11 +757,11 @@ export class SettingsManager {
 	): void {
 		this.clearModifiedScope(scope);
 		this.writeQueue = this.writeQueue
-			.then(() => {
+			.then(async () => {
 				if (scope === "project") {
 					this.assertProjectTrustedForWrite();
 				}
-				task();
+				await writeWhenUnlocked(task, () => this.storage.isLocked?.(scope) ?? false);
 			})
 			.catch((error) => {
 				const modified = scope === "global" ? this.modifiedFields : this.modifiedProjectFields;

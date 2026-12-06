@@ -7,6 +7,8 @@ import { getPackageDir } from "../config.ts";
 import { importExtensionFactory } from "../core/extensions/loader.ts";
 import type { ExtensionFactory } from "../core/extensions/types.ts";
 import { KIT_I18N, MENU_I18N, translateKitText, translateMenu, translateUi, UI_I18N } from "./menu-i18n.ts";
+import { LEAVE_OTHER_MODE, leaveOtherMode } from "./mode-exclusivity.ts";
+import { HIDE_MODE_TOOLS, hideModeTools, MODE_TOOLS_WHEN_ACTIVE, modeToolsWhenActive } from "./mode-tools.ts";
 
 /** Directory holding the vendored packages, next to the binary or in the package checkout. */
 export function getVendorDir(): string {
@@ -24,6 +26,10 @@ export function vendoredExtension(entry: string): ExtensionFactory {
 		(globalThis as Record<symbol, unknown>)[MENU_I18N] ??= translateMenu;
 		(globalThis as Record<symbol, unknown>)[UI_I18N] ??= translateUi;
 		(globalThis as Record<symbol, unknown>)[KIT_I18N] ??= translateKitText;
+		// fork: Plan and Goal never on together, and their tools declared only while on.
+		(globalThis as Record<symbol, unknown>)[LEAVE_OTHER_MODE] ??= leaveOtherMode;
+		(globalThis as Record<symbol, unknown>)[HIDE_MODE_TOOLS] ??= hideModeTools;
+		(globalThis as Record<symbol, unknown>)[MODE_TOOLS_WHEN_ACTIVE] ??= () => modeToolsWhenActive();
 		const factory = await importExtensionFactory(path, {
 			"@narumitw/pi-tui-kit": join(getVendorDir(), "../forks/pi-tui-kit/index.js"),
 		});

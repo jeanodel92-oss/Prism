@@ -9,12 +9,14 @@
  * The models it still serves get what it says about them now
  * , and the session's model takes them at once.
  * A change is announced once, e.g. `localai: added hy4-flash; removed qwen3.8-27b-fp8.`; a server that does not
- * answer, answers with an error or takes too long changes nothing and says nothing. A new model joins the session's
- * scope and `enabledModels` when `/scoped-models` narrows them: otherwise it stayed out.
+ * answer, answers with an error or takes too long changes nothing and says nothing. fork
+ * `enabledModels` follows the change (removed models leave it, new ones join it when the server had a place there),
+ * and a removed default or conversation model is replaced by the server's only model, or by the user's pick among
+ * several (saved-models.ts). The not-found reading runs once per model and session, and says so.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Model } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { getModelsPath } from "../config.ts";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "../core/extensions/types.ts";
 import type { ModelRegistry } from "../core/model-registry.ts";
@@ -22,6 +24,7 @@ import { capabilitiesPath, readAllCapabilities } from "./capability-store.ts";
 import { syncCompatibleServer } from "./compatible-server.ts";
 import { readGlobalSetting } from "./global-settings.ts";
 import { fill } from "./i18n/index.ts";
+import { applyReplacement, followServerChange, replacementTitle, type SavedModelsAccess } from "./saved-models.ts";
 
 /** How long one server's reading may take (its list, then what it says about new models). */
 export const SERVER_REFRESH_TIMEOUT_MS = 10_000;
@@ -144,13 +147,56 @@ interface RefreshDeps {
 	modelsPath: string;
 	registry: ModelRegistry;
 	ui: ExtensionUIContext;
+	/** Whether the interface can ask a question (`ctx.hasUI`). */
+	canAsk: boolean;
 	/** The model in use and the default one, read when the change is announced. */
 	inUse: () => { current?: string; default?: string };
-	/** Adds models to the session's scope when it is narrowed (`ExtensionContext.addToScope`). */
-	addToScope: (models: readonly Model<any>[]) => void;
+	/** The conversation's model. */
+	current: () => Model<Api> | undefined;
+	/** The session's saved model list and default model (`ExtensionContext.savedModels`). */
+	saved: () => SavedModelsAccess | undefined;
 	/** Gives the session the reloaded entry of its model, when the server changed what it says about it. */
 	reselect: (model: Model<any>) => Promise<void>;
+	/** Makes `model` the conversation's model, in place of one the server no longer serves. */
+	replaceCurrent: (model: Model<Api>) => Promise<unknown>;
 	timeoutMs: number;
+}
+
+/**
+ * fork: the saved list, the default and the conversation's model follow a server
+ * that swapped models (saved-models.ts). A removed default or conversation model is replaced by the server's only
+ * model, or by the one the user picks among several; without an interface it is left, and the notice says so.
+ */
+async function followChange(
+	deps: RefreshDeps,
+	providerId: string,
+	removed: readonly string[],
+	added: readonly string[],
+): Promise<{ inUse: { current?: string; default?: string }; note: string; ask?: () => Promise<void> }> {
+	const saved = deps.saved();
+	const follow = followServerChange({
+		providerId,
+		removed,
+		added,
+		saved,
+		models: deps.registry.getAll(),
+		available: deps.registry.getAvailable(),
+		current: deps.current(),
+	});
+	if (!saved && !follow.replacement && !follow.pending) return { inUse: deps.inUse(), note: "" };
+	if (follow.replacement) {
+		return { inUse: follow.inUse, note: await applyReplacement(follow.replacement, saved, deps.replaceCurrent) };
+	}
+	const pending = follow.pending;
+	if (!pending || !deps.canAsk) return { inUse: follow.inUse, note: "" };
+	const ask = async () => {
+		const labels = pending.choices.map((model) => `${model.provider}/${model.id}`);
+		const chosen = await deps.ui.select(replacementTitle(pending), labels);
+		const model = pending.choices[labels.indexOf(chosen ?? "")];
+		if (!model) return;
+		deps.ui.notify(await applyReplacement({ ...pending, model }, saved, deps.replaceCurrent), "info");
+	};
+	return { inUse: follow.inUse, note: "", ask };
 }
 
 /** Reads one server's list again; announces a change; anything that fails changes nothing and says nothing. */
@@ -177,26 +223,28 @@ function refreshServer(state: RefreshState, providerId: string, deps: RefreshDep
 		const inFile = addedServers(deps.modelsPath).get(providerId) ?? [];
 		const stale = listed.length !== inFile.length || inFile.some((id) => !listed.includes(id));
 		if (changed || stale) await deps.registry.refresh({ allowNetwork: false }).catch(() => undefined);
-		const current = deps.inUse().current;
+		const current = deps.current()?.provider === providerId ? deps.current()?.id : undefined;
 		const reloaded =
 			current !== undefined && updated.includes(current) ? deps.registry.find(providerId, current) : undefined;
 		if (reloaded) await deps.reselect(reloaded).catch(() => undefined);
-		// The models this process did not list before, whichever engine wrote them to the file.
-		const fresh = deps.registry
-			.getAll()
-			.filter((model) => model.provider === providerId && inFile.includes(model.id) && !listed.includes(model.id));
-		if (fresh.length > 0) {
+		// What this process listed before and the file holds now, whichever engine wrote it.
+		const removed = listed.filter((id) => !inFile.includes(id));
+		const added = inFile.filter((id) => !listed.includes(id));
+		let followed: Awaited<ReturnType<typeof followChange>> = { inUse: deps.inUse(), note: "" };
+		if (removed.length > 0 || added.length > 0) {
 			try {
-				deps.addToScope(fresh);
+				followed = await followChange(deps, providerId, removed, added);
 			} catch {
 				// A context left behind by a new session or a reload.
 			}
 		}
-		if (!changed) return;
-		const inUse = deps.inUse();
-		const warn = inUse.current !== undefined && change.removed.includes(inUse.current);
 		try {
-			deps.ui.notify(describeServerChange(change, inUse), warn ? "warning" : "info");
+			if (changed) {
+				const warn = followed.inUse.current !== undefined && change.removed.includes(followed.inUse.current);
+				const text = [describeServerChange(change, followed.inUse), followed.note].filter(Boolean).join(" ");
+				deps.ui.notify(text, warn ? "warning" : "info");
+			} else if (followed.note) deps.ui.notify(followed.note, "info");
+			if (followed.ask) void followed.ask().catch(() => undefined);
 		} catch {
 			// The interface may be gone (the process is shutting down).
 		}
@@ -214,6 +262,8 @@ export function serverModelRefresh(
 ): (pi: ExtensionAPI) => void {
 	return (pi) => {
 		let latest: ExtensionContext | undefined;
+		/** The models whose not-found error already read their server's list again in this session. */
+		const notFound = new Set<string>();
 		const inUseFor = (providerId: string) => () => {
 			let model: { provider: string; id: string } | undefined;
 			try {
@@ -232,8 +282,23 @@ export function serverModelRefresh(
 			modelsPath: getModelsPath(),
 			registry: ctx.modelRegistry,
 			ui: ctx.ui,
+			canAsk: ctx.hasUI,
 			inUse: inUseFor(providerId),
-			addToScope: (models) => latest?.addToScope?.(models),
+			current: () => {
+				try {
+					return latest?.model;
+				} catch {
+					return undefined;
+				}
+			},
+			saved: () => {
+				try {
+					return latest?.savedModels;
+				} catch {
+					return undefined;
+				}
+			},
+			replaceCurrent: (model) => pi.setModel(model),
 			reselect: async (model) => {
 				const stillSelected = () => {
 					try {
@@ -249,6 +314,7 @@ export function serverModelRefresh(
 
 		pi.on("session_start", (_event, ctx) => {
 			latest = ctx;
+			notFound.clear();
 			// Once per process: a new session in the same process is not a new start. Without an interface (print
 			// mode) nobody would see the change, and a slow server would hold the process up to the timeout.
 			if (state.startup || !ctx.hasUI) return;
@@ -274,11 +340,25 @@ export function serverModelRefresh(
 				stopReason?: string;
 				errorMessage?: string;
 				provider?: string;
+				model?: string;
 			};
 			if (message.role !== "assistant" || message.stopReason !== "error" || !message.provider) return;
 			if (!isModelNotFoundError(message.errorMessage) || !ctx.hasUI) return;
 			latest = ctx;
 			if (!addedServers(getModelsPath()).has(message.provider)) return;
+			// fork: once per model and session, and said, so a model the server still lists
+			// does not read the list again at each failed request.
+			const key = `${message.provider}/${message.model ?? ""}`;
+			if (notFound.has(key)) return;
+			notFound.add(key);
+			ctx.ui.notify(
+				fill(
+					"The server {0} does not know {1}: Prism reads its model list again.",
+					message.provider,
+					message.model ?? "",
+				),
+				"info",
+			);
 			void refreshServer(state, message.provider, deps(ctx, message.provider));
 		});
 	};

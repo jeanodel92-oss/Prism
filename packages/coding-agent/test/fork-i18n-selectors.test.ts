@@ -123,13 +123,13 @@ describe("fork: French selectors", () => {
 		submenu.handleInput("\r");
 		expect(select).toHaveBeenCalledWith("dark");
 		const dialog = new ExtensionSelectorComponent(
-			"Undo turn 2?\nChanges made by bash commands are not tracked.",
+			"Undo turn 2?\nFiles changed by commands are restored too, except those Git ignores.",
 			["Cancel"],
 			select,
 			vi.fn(),
 		);
 		expect(shown(dialog)).toContain("Annuler le tour 2 ?");
-		expect(shown(dialog)).toContain("Les changements faits par les commandes bash");
+		expect(shown(dialog)).toContain("Les fichiers modifiés par des commandes");
 		dialog.handleInput("\r");
 		expect(select).toHaveBeenLastCalledWith("Cancel", 0);
 	});

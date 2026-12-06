@@ -47,6 +47,10 @@ const TOOL_ICONS: Record<string, string> = {
 	grep: "",
 	find: "",
 	ls: "",
+	// fork: the symbol tools, as reading and editing.
+	outline: "",
+	edit_symbol: "",
+	insert_symbol: "",
 };
 const DEFAULT_TOOL_ICON = "";
 const SHELL_TOOLS = new Set(["bash", "powershell"]);
@@ -98,8 +102,9 @@ function toolIcon(name: string): string {
  * kept the family colours, sober and readable.
  */
 function toolFamilyColor(theme: Theme, name: string): RGB {
-	if (name === "read" || name === "ls") return tint(theme, 250);
-	if (name === "edit" || name === "write") return tint(theme, 305);
+	if (name === "read" || name === "ls" || name === "outline") return tint(theme, 250);
+	if (name === "edit" || name === "write" || name === "edit_symbol" || name === "insert_symbol")
+		return tint(theme, 305);
 	if (name === "bash" || name === "powershell") return tint(theme, 165);
 	if (name === "grep" || name === "find") return tint(theme, 210);
 	if (/web|fetch|search|browse|http|url/i.test(name)) return tint(theme, 355);

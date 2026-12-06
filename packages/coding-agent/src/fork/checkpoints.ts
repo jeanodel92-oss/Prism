@@ -17,6 +17,10 @@
  * fork: copy of fork/reference/extensions/checkpoints.ts, shipped as the built-in
  * extension `builtin:checkpoints`. Change from the reference: the agent dir comes from
  * `getAgentDir()` instead of `~/.pi/agent`.
+ *
+ * fork: the files a `bash` command created, changed or deleted get
+ * checkpoints too, from the snapshots around the command (command-changes.ts): the content before it, read from the
+ * "before" tree, or nothing for a file it created. Outside Git they are listed as not restorable.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -38,15 +42,18 @@ import type { ExtensionAPI, ExtensionContext } from "../core/extensions/types.ts
 import { resolveToCwd } from "../core/tools/path-utils.ts";
 import { anchoredOpenSupported, removeWithoutLinks, writeWithoutLinks } from "./anchored-open.ts";
 import { readBoundedSync } from "./bounded-read.ts";
+import { commandChangeTracker } from "./command-changes.ts";
 import { confirmCurrent } from "./confirm-current.ts";
 import { fill, t } from "./i18n/index.ts";
 import { realPath } from "./real-path.ts";
 import { writeFileAtomicSync } from "./secrets/atomic-write.ts";
 import { checkpointKey, openBackup, sealBackup } from "./secrets/checkpoint-cipher.ts";
+import { SYMBOL_WRITE_TOOLS } from "./symbol-edit/tool-names.ts";
 
 const MAX_SESSIONS = 20;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
-const WATCHED_TOOLS = new Set(["write", "edit"]);
+// fork: edit_symbol and insert_symbol rewrite a file like edit.
+const WATCHED_TOOLS = new Set(["write", "edit", ...SYMBOL_WRITE_TOOLS]);
 
 type Snapshot = {
 	seq: number;
@@ -67,6 +74,8 @@ export interface CheckpointPlan {
 	revision: string;
 	files: { path: string; action: "restore" | "delete" }[];
 	skipped: string[];
+	/** fork: what /undo covers of the commands' changes in this session, translated. */
+	note?: string;
 }
 
 export interface CheckpointPanel {
@@ -240,6 +249,7 @@ export default function (pi: ExtensionAPI) {
 					revision,
 					files: [...files].map(([path, action]) => ({ path, action })),
 					skipped: [...new Set([...skipped].filter(([at]) => at >= fromTurn).flatMap(([, paths]) => [...paths]))],
+					note: commandChangeTracker(ctx).note(),
 				};
 			},
 			restore: async (fromTurn, expected) => {
@@ -253,16 +263,27 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 		prune();
+		commandChangeTracker(ctx).start(ctx);
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
 		panels.delete(ctx.sessionManager);
+		commandChangeTracker(ctx).stop();
 	});
 
 	pi.on("turn_start", async () => {
 		turn += 1;
 	});
 
+	/** fork: the turn each tracked command started in. */
+	const commandTurns = new Map<string, number>();
+
 	pi.on("tool_call", async (event, ctx) => {
+		if (dir && event.toolName === "bash") {
+			commandTurns.set(event.toolCallId, turn || 1);
+			// Awaited: the command starts once the project's state before it is known.
+			await commandChangeTracker(ctx).before(event.toolCallId, ctx);
+			return;
+		}
 		if (!dir || !WATCHED_TOOLS.has(event.toolName)) return;
 		const raw = (event.input as { path?: unknown })?.path;
 		if (typeof raw !== "string" || raw.length === 0) return;
@@ -329,6 +350,84 @@ export default function (pi: ExtensionAPI) {
 			ts: new Date().toISOString(),
 		});
 		persist();
+	});
+
+	// fork: a checkpoint for each file the command changed, unless the turn already has one (it
+	// holds the state before the turn); the ones /undo cannot restore are named, in one notice.
+	pi.on("tool_result", async (event, ctx) => {
+		if (event.toolName !== "bash") return;
+		const at = commandTurns.get(event.toolCallId);
+		commandTurns.delete(event.toolCallId);
+		if (!dir || at === undefined) return;
+		const tracker = commandChangeTracker(ctx);
+		const result = await tracker.after(event.toolCallId, ctx);
+		if (!result || result.changes.length === 0) return;
+		const fresh = result.changes.filter(
+			(change) => !index.some((entry) => entry.turn === at && entry.path === change.path),
+		);
+		const restorable = fresh.filter((change) => !change.unrestorable);
+		const contents = await tracker
+			.read(restorable.flatMap((change) => (change.before ? [change.before.oid] : [])))
+			.catch(() => new Map<string, Buffer>());
+		const key = restorable.some((change) => change.before)
+			? await checkpointKey(getAgentDir()).catch(() => undefined)
+			: undefined;
+		const unsaved: string[] = [];
+		const forTurn = skipped.get(at) ?? new Set<string>();
+		const skip = (path: string, reason: string) => {
+			if (forTurn.has(path)) return;
+			forTurn.add(path);
+			unsaved.push(`${path} (${reason})`);
+		};
+		for (const change of fresh) {
+			if (change.unrestorable) {
+				skip(change.path, change.unrestorable);
+				continue;
+			}
+			// A file written meanwhile by a parallel call of this turn already has its checkpoint.
+			if (index.some((entry) => entry.turn === at && entry.path === change.path)) continue;
+			let blob: string | null = null;
+			if (change.before) {
+				const data = contents.get(change.before.oid);
+				if (!data || !key) {
+					skip(change.path, t("its content before the command could not be read"));
+					continue;
+				}
+				seq += 1;
+				const name = `${String(seq).padStart(5, "0")}.snap`;
+				try {
+					writeFileSync(join(dir, name), sealBackup(key, blobName(name), data), { mode: 0o600 });
+				} catch (error) {
+					skip(change.path, error instanceof Error ? error.message : String(error));
+					continue;
+				}
+				blob = name;
+			} else seq += 1;
+			index.push({
+				seq,
+				turn: at,
+				path: change.path,
+				real: change.real,
+				blob,
+				...(change.before ? { mode: change.before.mode } : {}),
+				tool: "bash",
+				ts: new Date().toISOString(),
+			});
+		}
+		if (forTurn.size > 0) skipped.set(at, forTurn);
+		persist();
+		if (unsaved.length > 0 && result.mode === "git")
+			ctx.ui.notify(
+				[t("/undo cannot restore these files changed by the command:"), ...unsaved.map((line) => `  ${line}`)].join(
+					"\n",
+				),
+				"warning",
+			);
+	});
+	pi.on("turn_end", async (_event, ctx) => {
+		// A call blocked before it ran gets no result.
+		commandTurns.clear();
+		commandChangeTracker(ctx).endTurn();
 	});
 
 	/** Restore every snapshot with turn >= fromTurn, newest first. */
@@ -427,7 +526,7 @@ export default function (pi: ExtensionAPI) {
 							...(notRestored.length > 0
 								? [t("Not restored (no checkpoint):"), ...notRestored.map((f) => `  ${f}`)]
 								: []),
-							t("Changes made by bash commands are not tracked."),
+							commandChangeTracker(ctx).note(),
 						].join("\n"),
 					);
 				},

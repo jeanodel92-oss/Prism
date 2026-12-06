@@ -167,6 +167,7 @@ import { closeMenusOnOutsidePress } from "../../fork/outside-press.ts";
 import { pasteTargets } from "../../fork/paste-hint.ts";
 import { BUG_REPORTS_ENABLED } from "../../fork/policy.ts";
 import { type PanelTransition, renderHooks } from "../../fork/render-hooks.ts";
+import { sessionSavedModels } from "../../fork/saved-models.ts"; // fork
 import { scopedModelsOperations } from "../../fork/scoped-models-operations.ts";
 import { knownSecrets } from "../../fork/secrets/env.ts";
 import { maskText } from "../../fork/secrets/mask.ts";
@@ -6144,7 +6145,12 @@ export class InteractiveMode {
 						return;
 					}
 
-					const result = await logoutProvider(this.session.modelRuntime, providerOption);
+					// fork: the saved model list loses the provider's entries (saved-models.ts).
+					const result = await logoutProvider(
+						this.session.modelRuntime,
+						providerOption,
+						sessionSavedModels(this.session),
+					);
 					if ("error" in result) {
 						this.showError(result.error);
 					} else {

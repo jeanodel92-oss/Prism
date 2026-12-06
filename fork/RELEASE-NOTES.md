@@ -5,6 +5,37 @@ site show these notes. Earlier versions (before 1.0.0-fork.12) were private prev
 
 ## [Unreleased]
 
+## [1.0.0-fork.13] - 2026-12-06
+
+### Added
+- Files the agent creates, changes or deletes with shell commands now appear in `/files`, and `/undo` restores them in Git projects (files Git ignores excepted). Outside Git they are listed but cannot be undone. Turn it off in `/settings` › Conversation.
+- The model can now edit code by function or class name (`outline`, `edit_symbol` and `insert_symbol` tools), which saves tokens and time on local models. Turn it off in `/settings` › Extensions.
+- Tool instructions are now sent with each tool and in shorter form, which makes the first request about a fifth smaller. Turn it off in `/settings` › Models › Short tool instructions.
+- You can now choose which thinking levels a model offers, and what each one sends, on the model's page in `/settings` › Models.
+
+### Changed
+- The Sandbox setting is now an on/off switch for the current permission mode; the advanced interface shows every mode and the technical details on one page.
+- The hidden-instructions alert now recognizes instructions in French, Spanish, German, Chinese, Italian and Portuguese as well as English, anywhere in a text, including requests addressed to the AI and attempts to hide something from you.
+- Plan mode and Goal mode can no longer be on together: turning one on asks whether to leave the other.
+- When a plan is ready, a checklist lets you set up the project first (/init), carry the plan out as a goal, or also save it to a file, then implement, revise, save for later or leave Plan mode.
+- Plan and Goal tools are only sent to the model while their mode is on, which makes every other request smaller.
+- Logging out, removing a server or model, or updating a server's model list now also cleans your model list (`/scoped-models`). Entries that match no model are listed once at startup, with an offer to remove them, instead of warnings printed before the interface.
+- When a local server swaps models, Prism replaces a missing default or current model with the server's only model, or asks which one to use.
+- `/settings` › Models has a page per provider: update a server's model list, remove a server, or log out.
+- The welcome animation pauses while the Prism window is not in front, so a window left open behind others no longer uses CPU for it.
+- A reply being written, and the model's reasoning, are redrawn about 25 times a second instead of at every screen refresh.
+- In the window, the light behind the conversation stays steady while the agent works instead of pulsing, which uses less CPU and GPU during a reply.
+- In the window, the answer to a command run on the welcome screen (a saved key, an added MCP server) shows at once again; only start-up notes wait for the first message.
+- Settings › Permissions & sandbox › Variables hidden from commands now explains that a rule with only the tool, such as `SSH_AUTH_SOCK bash`, passes the variable to every command, while a rule with a pattern, such as `bash(ssh *)`, covers only simple commands without pipes, `&&` or redirections.
+
+### Fixed
+- The Plan mode banner no longer tells you to « finish with plan_mode_complete », a step meant for the model; it now says what the model does in Plan mode.
+- The « Last turn: interrupted » card no longer appears while the agent is still working, for example after a reload during a reply.
+- A setting changed in one Prism session is no longer lost when another session saves its settings at the same moment.
+- When the model changed the same file twice in one reply, the second change was refused with « another file was put under this name after it was allowed ». Both changes now apply.
+- The window no longer keeps the CPU and GPU busy after a reply: an idle window now uses almost nothing. Its scrollbars are thin and always shown.
+- vLLM servers added through `/login` are now recognized: Prism uses the server's full context size, "off" really turns thinking off, and only the thinking levels the model actually tells apart are offered.
+
 ## [1.0.0-fork.12.6] - 2026-11-25
 
 ### Fixed

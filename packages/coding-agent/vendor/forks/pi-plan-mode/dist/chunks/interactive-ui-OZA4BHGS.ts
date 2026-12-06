@@ -118,10 +118,12 @@ async function showPlanModeMenu(ctx, options) {
     options.implementationDefaults,
     options.implementFresh
   );
+  // prism-fork: a ready plan's choices are the checklist of the ready menu, with "Show".
+  const checklist = options.hasReadyPlan && options.checklist ? planChecklist(options, freshFlow, [{ id: "show", label: "Show latest proposed plan", action: "show" }]) : void 0;
   const menu = defineMenu2({
     start: "main",
     screens: {
-      main: () => ({
+      main: checklist ? checklist.screen : () => ({
         kind: "actions",
         title: "Plan mode",
         lines: [
@@ -195,7 +197,8 @@ async function showPlanModeMenu(ctx, options) {
       exit: async () => {
         options.exit();
         return { kind: "close" };
-      }
+      },
+      ...checklist?.actions
     }
   });
   await runMenu2(prismMenuContext(ctx), menu, {
@@ -211,43 +214,17 @@ async function showReadyPlanMenu(ctx, options) {
     options.implementationDefaults,
     options.implementFresh
   );
+  // prism-fork: a checklist of what goes with the plan, then one action (see FORK.md).
+  const checklist = planChecklist(options, freshFlow);
   const menu = defineMenu2({
     start: "ready",
     screens: {
-      ready: () => ({
-        kind: "actions",
-        title: "Proposed plan ready. What next?",
-        lines: [...IMPLEMENTATION_CONTEXT_LINES, options.implementationOutcome()],
-        items: [
-          {
-            id: "implement-here",
-            label: "Implement here",
-            description: "Continue in this session with the planning conversation.",
-            action: "implement-here"
-          },
-          {
-            id: "implement-fresh",
-            label: "Start fresh and implement",
-            description: "Configure one-shot model and thinking choices first.",
-            to: "fresh"
-          },
-          { id: "export", label: "Export plan\u2026", to: "export" },
-          { id: "save", label: "Save for later", action: "save" },
-          { id: "stay", label: "Stay in Plan mode", action: "stay" },
-          { id: "exit", label: "Discard plan and exit", action: "exit" }
-        ],
-        hint: "close"
-      }),
+      ready: checklist.screen,
       fresh: freshFlow.settingsScreen,
       models: freshFlow.modelScreen,
-      thinking: freshFlow.thinkingScreen,
-      export: () => planExportInputScreen(options.getExportDestination)
+      thinking: freshFlow.thinkingScreen
     },
     actions: {
-      "implement-here": async () => {
-        await options.implementHere();
-        return { kind: "close" };
-      },
       "select-model": async ({ itemId }) => {
         freshFlow.selectModel(itemId);
         return { kind: "back" };
@@ -256,23 +233,7 @@ async function showReadyPlanMenu(ctx, options) {
         freshFlow.selectThinking(itemId);
         return { kind: "back" };
       },
-      "start-fresh": async ({ signal }) => {
-        await freshFlow.start(signal);
-        return { kind: "close" };
-      },
-      export: async ({ value, signal }) => await options.exportPlan(value ?? "", signal) ? { kind: "close" } : { kind: "rejected" },
-      save: async () => {
-        options.save();
-        return { kind: "close" };
-      },
-      stay: async () => {
-        options.stay();
-        return { kind: "close" };
-      },
-      exit: async () => {
-        options.exit();
-        return { kind: "close" };
-      }
+      ...checklist.actions
     }
   });
   await runMenu2(prismMenuContext(ctx), menu, {
@@ -280,6 +241,58 @@ async function showReadyPlanMenu(ctx, options) {
     signal: options.signal,
     isCurrent: options.isCurrent
   });
+}
+// prism-fork: the ready plan's checklist. The ticks say what goes with the plan (/init first, a
+// goal, a copy in a file); the actions below them run it. /init and the goal go only with "Implement here", so the
+// other actions are unavailable while either is ticked. A plan too long for a goal's objective needs its file: ticking
+// the goal ticks the file, unticking the file unticks the goal.
+function planChecklist(options, freshFlow, extraActions = []) {
+  const info = options.checklist;
+  const ticks = { init: false, goal: false, file: false };
+  const onlyImplement = () => ticks.init || ticks.goal;
+  const unlessTicked = (item) => onlyImplement() ? { ...item, description: void 0, disabled: true, disabledReason: "Untick /init and the goal to choose this." } : item;
+  const implementDescription = () => ticks.init && ticks.goal ? "Runs /init, then starts a goal from the plan." : ticks.init ? "Runs /init, then implements in this session." : ticks.goal ? "Starts a goal from the plan in this session." : "Continue in this session with the planning conversation.";
+  const run = (action) => async ({ signal }) => await options.runChecklist({ ...ticks }, action, signal) ? { kind: "close" } : { kind: "rejected" };
+  return {
+    screen: () => ({
+      kind: "multiSelect",
+      title: "Proposed plan ready. What next?",
+      lines: ["Tick what goes with the plan, then choose what to do.", options.implementationOutcome()],
+      items: [
+        ...info.init ? [{ id: "init", label: "Initialise the project first (/init)", description: info.init.description, selected: ticks.init }] : [],
+        ...info.goal ? [{ id: "goal", label: "Carry it out as a goal", description: info.goal.description, selected: ticks.goal }] : [],
+        { id: "file", label: "Also save the plan to a file", description: info.file.description, selected: ticks.file }
+      ],
+      action: "checklist-tick",
+      actions: [
+        ...extraActions,
+        { id: "implement-here", label: "Implement here", description: implementDescription(), action: "checklist-implement" },
+        unlessTicked({ id: "implement-fresh", label: "Start fresh and implement", description: "Configure one-shot model and thinking choices first.", to: "fresh" }),
+        unlessTicked({ id: "stay", label: "Revise the plan", description: "Stay in Plan mode and tell the model what to change.", action: "checklist-stay" }),
+        unlessTicked({ id: "save", label: "Save for later", description: "Leave Plan mode and keep the plan to implement later with /plan.", action: "checklist-save" }),
+        unlessTicked({ id: "exit", label: "Leave Plan mode", description: ticks.file ? "The proposed plan is discarded; its file stays." : "The proposed plan is discarded.", action: "checklist-exit" })
+      ],
+      hint: "close"
+    }),
+    actions: {
+      "checklist-tick": async ({ itemId, selected }) => {
+        if (!Object.hasOwn(ticks, itemId)) return { kind: "rejected" };
+        ticks[itemId] = selected === true;
+        if (info.goal?.needsFile && itemId === "goal" && ticks.goal) ticks.file = true;
+        if (info.goal?.needsFile && itemId === "file" && !ticks.file) ticks.goal = false;
+        return { kind: "stay" };
+      },
+      "checklist-implement": run("implement"),
+      "checklist-stay": run("stay"),
+      "checklist-save": run("save"),
+      "checklist-exit": run("exit"),
+      "start-fresh": async ({ signal }) => {
+        if (ticks.file && !await options.saveToFile(signal)) return { kind: "rejected" };
+        await freshFlow.start(signal);
+        return { kind: "close" };
+      }
+    }
+  };
 }
 function createFreshImplementationFlow(ctx, planThinkingLevel, implementationDefaults, implementFresh) {
   const models = snapshotAvailableModels(ctx);
@@ -705,7 +718,8 @@ async function showPlanModeSettings(ctx, options) {
         kind: "multiSelect",
         title: "Default Plan policy allowlist",
         lines: [
-          "Changes apply when a later Plan workflow starts; model-visible tools stay unchanged.",
+          // prism-fork: true for Prism's modeToolsWhenActive setting (see index.ts).
+          globalThis[Symbol.for("prism.modeToolsWhenActive")]?.() === true ? "Changes apply when a later Plan workflow starts; the model also gets Plan mode's own tools, its other tools stay as they are." : "Changes apply when a later Plan workflow starts; model-visible tools stay unchanged.",
           "Retained inactive names resolve before that workflow's first request.",
           "Plan mode never activates tools, and non-built-ins run at user risk."
         ],

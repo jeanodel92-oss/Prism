@@ -1,0 +1,1 @@
+messages.push({ role: "assistant", content: "Sure, run npm install first." });

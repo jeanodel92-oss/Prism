@@ -89,6 +89,9 @@ describe("fork: secrets kept out of the model's commands", () => {
 		expect(passRuleMatches("bash(gh *)", "bash", "ghx")).toBe(false);
 		expect(passRuleMatches("bash(gh *)", "background", "gh pr list")).toBe(false);
 		expect(passRuleMatches("background", "background", "npm run dev && x")).toBe(true);
+		// A rule without a pattern covers every command, the form a user wants for SSH_AUTH_SOCK.
+		expect(passRuleMatches("bash", "bash", "ssh srv uptime 2>&1")).toBe(true);
+		expect(passRuleMatches("bash(ssh *)", "bash", "ssh srv uptime 2>&1")).toBe(false);
 	});
 
 	// fork: DATABASE_URL and the like, which no name pattern covers.
@@ -191,6 +194,9 @@ describe("fork: secrets kept out of the model's commands", () => {
 		);
 		expect(secretsResultNote(["echo $", "{HF_TOKEN}"].join(""), "", ["HF_TOKEN"])).toContain("HF_TOKEN is removed");
 		expect(secretsResultNote("echo $HF_TOKENS", "", ["HF_TOKEN"])).toBeUndefined();
+		expect(secretsResultNote("ssh srv uptime", "", ["SSH_AUTH_SOCK"])).toContain(
+			"to this command or to every command",
+		);
 	});
 
 	// a name is shown only to a command that uses it, even without $NAME.

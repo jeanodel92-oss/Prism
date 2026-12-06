@@ -21,8 +21,13 @@ import {
 	buildSystemPromptState,
 	diffSystemPromptSections,
 } from "../src/core/system-prompt.ts";
+import { overrideCompactToolInstructions } from "../src/fork/compact-tools.ts";
 import type { ExtensionFactory } from "../src/index.ts";
 import { createHarness } from "./suite/harness.ts";
+
+// fork: these tests compare the request with the session's own system prompt; the short tool
+// instructions (on by default) reword it in the request.
+overrideCompactToolInstructions(false);
 
 describe("system prompt updates", () => {
 	test("declares the prompt and tools once and reuses them across resume", async () => {

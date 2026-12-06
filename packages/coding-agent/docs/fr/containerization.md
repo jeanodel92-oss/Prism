@@ -82,7 +82,7 @@ Consultez [Automatisation](automation.md) pour ce que font les permissions sans 
 
 ### La sandbox de Prism dans le conteneur
 
-L’image installe `bubblewrap` : la sandbox de Prism peut donc fonctionner dans le conteneur, quand l’environnement d’exécution des conteneurs permet les espaces de noms utilisateur dont elle a besoin. Beaucoup les refusent par défaut (le profil seccomp par défaut de Docker, par exemple). Prism dit alors au démarrage que la sandbox ne fonctionne pas, et les commandes shell de l’agent restent bloquées. Dans ce cas, le conteneur sert de frontière : désactivez la sandbox de Prism pour le conteneur dans `/settings` › Permissions et sandbox › Dans les modes. Le réglage est gardé dans le volume `prism-agent-home`, pas sur votre machine.
+L’image installe `bubblewrap` : la sandbox de Prism peut donc fonctionner dans le conteneur, quand l’environnement d’exécution des conteneurs permet les espaces de noms utilisateur dont elle a besoin. Beaucoup les refusent par défaut (le profil seccomp par défaut de Docker, par exemple). Prism dit alors au démarrage que la sandbox ne fonctionne pas, et les commandes shell de l’agent restent bloquées. Dans ce cas, le conteneur sert de frontière : désactivez la sandbox de Prism pour le conteneur dans `/settings` › Permissions et sandbox › Sandbox. Le réglage est gardé dans le volume `prism-agent-home`, pas sur votre machine.
 
 Ne montez pas le dossier `~/.prism/agent` de l’hôte, sauf si vous voulez que le conteneur accède à la configuration et aux identifiants Prism de l’hôte.
 

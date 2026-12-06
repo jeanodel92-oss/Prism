@@ -7,6 +7,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { Tri } from "./capabilities.ts";
 import { lockForkFile } from "./file-lock.ts";
 import { writeFileAtomicSync } from "./secrets/atomic-write.ts";
@@ -15,6 +16,11 @@ export interface StoredCapabilities {
 	vision: Tri;
 	tools: Tri;
 	reasoning: Tri;
+	/**
+	 * fork: the thinking levels detection read (vLLM's /tokenize probe), shown as the server's value on
+	 * the model page, which does not probe again.
+	 */
+	thinking?: ThinkingLevelMap;
 	/** The user's choice for tool calls (/model-settings); wins over `tools`. */
 	toolCalls?: boolean;
 }
@@ -63,14 +69,26 @@ export function readCapabilities(path: string, provider: string, modelId: string
 export async function recordDetection(
 	path: string,
 	provider: string,
-	models: ReadonlyArray<{ id: string; vision: Tri; tools: Tri; reasoning: Tri }>,
+	models: ReadonlyArray<{
+		id: string;
+		vision: Tri;
+		tools: Tri;
+		reasoning: Tri;
+		thinking?: { levels: ThinkingLevelMap };
+	}>,
 ): Promise<void> {
 	return lockForkFile(path, () => {
 		const store = storeForUpdate(path);
-		for (const { id, vision, tools, reasoning } of models) {
+		for (const { id, vision, tools, reasoning, thinking } of models) {
 			const key = `${provider}/${id}`;
 			const toolCalls = store[key]?.toolCalls;
-			store[key] = { vision, tools, reasoning, ...(toolCalls !== undefined ? { toolCalls } : {}) };
+			store[key] = {
+				vision,
+				tools,
+				reasoning,
+				...(thinking ? { thinking: thinking.levels } : {}),
+				...(toolCalls !== undefined ? { toolCalls } : {}),
+			};
 		}
 		writeStore(path, store);
 	});

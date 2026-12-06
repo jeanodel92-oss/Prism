@@ -142,13 +142,13 @@ describe("fork: Goal and Plan menus in the harness's language", () => {
 					state: { enabled: true },
 					en: [
 						"Plan mode: planning",
-						"Plan policy allows: bash, read. Model-visible tools stay unchanged.",
-						"Finish with plan_mode_complete when decision-ready.",
+						"Plan policy allows: bash, read. The model also gets Plan mode's own tools; its other tools stay as they are.",
+						"The model explores and asks its questions without changing anything, then proposes a plan.",
 					],
 					fr: [
 						"Mode Plan : planification",
-						"Le mode Plan autorise : bash, read. Les outils visibles du modèle ne changent pas.",
-						"Terminez avec plan_mode_complete quand tout est décidé.",
+						"Le mode Plan autorise : bash, read. Le modèle reçoit en plus les outils du mode Plan ; ses autres outils ne changent pas.",
+						"Le modèle explore et pose ses questions sans rien modifier, puis vous propose un plan.",
 					],
 					status: ["plan active", "plan actif"],
 				},
@@ -248,6 +248,13 @@ describe("fork: Goal and Plan menus in the harness's language", () => {
 			});
 			await harness.session.prompt(command);
 			const text = recorder.screens.at(-3)!.join("\n");
+			// fork: Plan mode's own tools reach the model only while it is on (modeToolsWhenActive).
+			if (command.endsWith("settings"))
+				expect(text.replace(/[│\s]+/g, " ")).toContain(
+					language === "fr"
+						? "le modèle reçoit en plus les outils du mode Plan, ses autres outils ne changent pas."
+						: "the model also gets Plan mode's own tools, its other tools stay as they are.",
+				);
 			if (language === "fr") {
 				expect(text).toContain("intégré, limité");
 				expect(text).toContain("(indisponible)");

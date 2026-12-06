@@ -9,6 +9,7 @@ import type { AuthSelectorProvider } from "../modes/interactive/components/oauth
 import type { CompatibleServer } from "./compatible-server.ts";
 import { fill, t } from "./i18n/index.ts";
 import { isOfferedAtLogin, loginMethodOptions, signsInWithAccount } from "./login-menu.ts";
+import { forgetModels, forgottenNote, type SavedModelsAccess } from "./saved-models.ts";
 
 const CATALOG_REFRESH_MS = 15_000;
 const CREDENTIALS_MS = 15_000;
@@ -282,21 +283,27 @@ export function loginFailureMessage(
 export const NO_STORED_CREDENTIALS =
 	"No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and models.json config are unchanged.";
 
-/** /logout of one stored credential: what to tell, as a status or an error. */
+/**
+ * /logout of one stored credential: what to tell, as a status or an error. fork: with
+ * `saved`, the saved model list loses the entries of the provider that match nothing any more (saved-models.ts).
+ */
 export async function logoutProvider(
 	runtime: ModelRuntime,
 	option: AuthSelectorProvider,
+	saved?: SavedModelsAccess,
 ): Promise<{ message: string } | { error: string }> {
 	try {
 		await runtime.logout(option.id, { signal: AbortSignal.timeout(CREDENTIALS_MS) });
+		const removed = forgetModels(saved, { provider: option.id }, runtime.getAvailableSnapshot());
 		return {
-			message:
+			message: `${
 				option.authType === "oauth"
-					? `Logged out of ${option.name}`
+					? fill("Logged out of {0}", option.name)
 					: fill(
 							"Removed stored API key for {0}. Environment variables and models.json config are unchanged.",
 							option.name,
-						),
+						)
+			}${forgottenNote(removed)}`,
 		};
 	} catch (error: unknown) {
 		const message = error instanceof Error ? error.message : String(error);

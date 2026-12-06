@@ -5,7 +5,7 @@
  * interface shows the rows up to Tool calls, the advanced one adds sampling and the other request parameters.
  * The search finds each row of each model ("max output" lists the models) and opens the page on it.
  */
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import {
 	type Component,
 	getKeybindings,
@@ -32,10 +32,14 @@ import {
 	type SettingValue,
 	saveSetting,
 	settingRows,
+	writeThinkingLevelMap,
 } from "./model-settings.ts";
+import type { PendingReplacement } from "./saved-models.ts";
 import { modelKey } from "./settings-models.ts";
 import { pageComponent, paged, type SettingsPage, type SettingsPageFactory, withPage } from "./settings-pages.ts";
+import { providerItems } from "./settings-provider-page.ts";
 import type { SectionContext, SettingsSection } from "./settings-sections.ts";
+import { type ThinkingLevelsPageDeps, thinkingLevelsPage } from "./settings-thinking-levels-page.ts";
 
 /** What the page reads and changes; the extension passes the session's registry and files. */
 export interface ModelPageDeps {
@@ -53,17 +57,32 @@ export interface ModelPageDeps {
 	/** removes the model (with `server`, its whole server) from models.json; what to tell the user. */
 	remove?(model: Model<Api>, server: boolean): Promise<string>;
 	/**
-	 * reads the server's model list again (models.json follows it); what to tell the user, and whether
-	 * this model is gone.
+	 * reads the server of the model's provider again (models.json follows it); what to tell the user. Its
+	 * page is the provider's (settings-provider-page.ts).
 	 */
-	syncServer?(model: Model<Api>): Promise<{ message: string; gone: boolean }>;
+	syncServer?(model: Model<Api>): Promise<ServerSyncOutcome>;
+	/** fork: whether the provider has a credential /login stored, which /logout removes. */
+	loggedIn?(provider: string): boolean;
+	/** fork: /logout of the provider; what to tell the user. */
+	logout?(provider: string): Promise<string>;
 }
 
-type PageActionId = "clear" | "sync-server" | "remove-model" | "remove-server";
+/** What reading a server's model list again did. */
+export interface ServerSyncOutcome {
+	message: string;
+	/**
+	 * fork: a removed default or conversation model, when the server now serves several: the
+	 * page asks which one replaces it, and `apply` makes it so (what to tell).
+	 */
+	choice?: PendingReplacement & { apply(model: Model<Api>): Promise<string> };
+}
+
+type PageActionId = "clear" | "remove-model";
 
 /**
  * The actions under a model's rows: "Remove my changes" when there are some; for a model of a server models.json
- * lists, removing the model or its whole server.
+ * lists, removing the model. What applies to the whole server (its model list, its
+ * removal) is on the provider's page.
  */
 function pageActions(
 	deps: ModelPageDeps,
@@ -79,21 +98,10 @@ function pageActions(
 		});
 	const listed = deps.remove ? deps.serverModels?.(model) : undefined;
 	if (listed?.includes(model.id)) {
-		if (deps.syncServer)
-			actions.push({
-				id: "sync-server",
-				label: fill("Update the model list of the server {0}", model.provider),
-				confirm: "",
-			});
 		actions.push({
 			id: "remove-model",
 			label: t("Remove this model from Prism"),
 			confirm: t("Enter again removes this model from Prism, Esc keeps it"),
-		});
-		actions.push({
-			id: "remove-server",
-			label: fill("Remove the server {0} and its {1} model(s)", model.provider, String(listed.length)),
-			confirm: t("Enter again removes the server and its models, Esc keeps them"),
 		});
 	}
 	return actions;
@@ -112,6 +120,8 @@ const ROW_HELP: Record<RowKey, string> = {
 	toolImages:
 		"Keeps the images a tool returns (a screenshot) in the tool's result, instead of a separate message the model may take for one from you. Recommended for the Qwen family. The server must accept it: llama.cpp does, OpenAI does not.",
 	reasoning: "Whether the model can think before it answers. Off, Prism refuses a thinking level for it.",
+	thinkingLevels:
+		"The thinking levels Prism offers for this model and the value each one sends. Enter opens one row per level.",
 	thinkingBudget: "Tokens the model may spend thinking, at every level, when the server reads a budget.",
 	tools: "Whether Prism gives this model its tools. Off for a model that cannot call them.",
 	temperature: "Sampling parameter sent with each request. Not sent: the server's default applies.",
@@ -138,7 +148,15 @@ function summary(current: boolean, changes: number): string {
 
 const changesOf = (rows: SettingRow[]) => rows.filter((row) => row.corrected).length;
 
-function fitCell(text: string, width: number): string {
+/** The user's `thinkingLevelMap` correction for `model`, or undefined. */
+function levelCorrection(modelsPath: string, model: Model<Api>): ThinkingLevelMap | undefined {
+	const map = readModelCorrection(modelsPath, model.provider, model.id).thinkingLevelMap;
+	return map && typeof map === "object" ? (map as ThinkingLevelMap) : undefined;
+}
+
+const serverLevels = (rows: SettingRow[]) => rows.find((row) => row.key === "thinkingLevels")?.server;
+
+export function fitCell(text: string, width: number): string {
 	const cut = truncateToWidth(text, Math.max(0, width), "…");
 	return `${cut}${" ".repeat(Math.max(0, width - visibleWidth(cut)))}`;
 }
@@ -148,27 +166,28 @@ function fitCell(text: string, width: number): string {
  * model that no longer exists, and every start opened on another one without a word. The removal now says so and
  * offers another default among the models left; Esc leaves it (the start then says which model it uses).
  */
-type DefaultModelAccess = NonNullable<SectionContext["defaultModel"]>;
+export type DefaultModelAccess = NonNullable<SectionContext["defaultModel"]>;
 
 /** Whether `model` (with `server`, its whole server) is, or holds, the saved default model. */
-function holdsDefault(access: DefaultModelAccess | undefined, model: Model<Api>, server: boolean): boolean {
+export function holdsDefault(access: DefaultModelAccess | undefined, model: Model<Api>, server: boolean): boolean {
 	const saved = access?.get();
 	if (!saved || saved.provider !== model.provider) return false;
 	return server || saved.id === model.id;
 }
 
 /** The models left to choose from once `model` (with `server`, its whole server) is removed. */
-function modelsLeft(deps: ModelPageDeps, model: Model<Api>, server: boolean): Model<Api>[] {
+export function modelsLeft(deps: ModelPageDeps, model: Model<Api>, server: boolean): Model<Api>[] {
 	return deps
 		.models()
 		.filter((other) => (server ? other.provider !== model.provider : modelKey(other) !== modelKey(model)));
 }
 
-const DEFAULT_REMOVED = "It was the default model for new conversations.";
-const NO_DEFAULT_LEFT = "It was the default model for new conversations; no other model is available to replace it.";
+export const DEFAULT_REMOVED = "It was the default model for new conversations.";
+export const NO_DEFAULT_LEFT =
+	"It was the default model for new conversations; no other model is available to replace it.";
 
 /** The choice of another default model, as the Models domain's "Default model" page; `done` gets what to tell. */
-function defaultChoicePage(
+export function defaultChoicePage(
 	models: Model<Api>[],
 	intro: string,
 	access: DefaultModelAccess,
@@ -341,7 +360,7 @@ export class ModelPage implements Component {
 		if (this.confirming) {
 			const action = this.confirming;
 			this.confirming = undefined;
-			if (confirm) void (action === "clear" ? this.clear() : this.remove(action === "remove-server"));
+			if (confirm) void (action === "clear" ? this.clear() : this.remove());
 			return;
 		}
 		const count = this.count;
@@ -376,14 +395,15 @@ export class ModelPage implements Component {
 	private activate(): void {
 		const rows = this.visibleRows();
 		if (this.index >= rows.length) {
-			const action = pageActions(this.deps, this.model, this.rows)[this.index - rows.length]?.id;
-			// Reading the list again changes nothing the server does not say: no confirmation.
-			if (action === "sync-server") void this.sync();
-			else this.confirming = action;
+			this.confirming = pageActions(this.deps, this.model, this.rows)[this.index - rows.length]?.id;
 			return;
 		}
 		const row = rows[this.index];
 		if (!row) return;
+		if (row.key === "thinkingLevels") {
+			this.openThinkingLevels();
+			return;
+		}
 		const input = new Input();
 		input.focused = true;
 		input.onEscape = () => {
@@ -404,6 +424,31 @@ export class ModelPage implements Component {
 		this.editing = input;
 	}
 
+	/** fork: one row per thinking level, drawn in place of the page. */
+	private openThinkingLevels(): void {
+		this.message = undefined;
+		const levels: ThinkingLevelsPageDeps = {
+			model: () => this.model,
+			correction: () => levelCorrection(this.deps.modelsPath, this.model),
+			server: () => serverLevels(this.rows),
+			write: async (map) => {
+				// Before the write: Esc may close the page while it runs, and the row's summary must follow.
+				this.changed = true;
+				await writeThinkingLevelMap(this.deps.modelsPath, this.model, map);
+				this.model = (await this.deps.reload(this.model)) ?? this.model;
+				this.read();
+			},
+			requestRender: this.options.requestRender,
+		};
+		this.chooser = pageComponent(
+			thinkingLevelsPage(levels, () => {
+				this.chooser = undefined;
+				this.read();
+				this.options.requestRender();
+			}),
+		);
+	}
+
 	private async save(key: RowKey, value: SettingValue | undefined): Promise<void> {
 		const server = this.server === "reading" ? undefined : this.server;
 		await this.write(async () => await saveSetting(this.deps, this.model, key, value, server?.kind));
@@ -418,40 +463,18 @@ export class ModelPage implements Component {
 		this.index = Math.min(this.index, this.count - 1);
 	}
 
-	/** Reads the server's model list again; closes the page when this model is no longer served. */
-	private async sync(): Promise<void> {
-		this.busy = true;
-		this.message = { text: t("Reading the server's model list…"), kind: "warning" };
-		this.options.requestRender();
-		try {
-			const { message, gone } = await this.deps.syncServer!(this.model);
-			this.busy = false;
-			if (gone) {
-				this.options.done(message);
-				this.options.requestRender();
-				return;
-			}
-			this.message = { text: message, kind: "warning" };
-		} catch (error) {
-			this.busy = false;
-			this.message = { text: error instanceof Error ? error.message : String(error), kind: "error" };
-		}
-		this.read();
-		this.options.requestRender();
-	}
-
 	/**
-	 * Removes the model, or its whole server, then closes the page: the domain no longer lists it. When it held the
-	 * default model, the choice of another one comes first.
+	 * Removes the model, then closes the page: the domain no longer lists it (its server goes with its last model).
+	 * When it held the default model, the choice of another one comes first.
 	 */
-	private async remove(server: boolean): Promise<void> {
+	private async remove(): Promise<void> {
 		this.busy = true;
 		try {
 			const access = this.options.defaultModel;
-			const held = holdsDefault(access, this.model, server);
-			const message = await this.deps.remove!(this.model, server);
+			const held = holdsDefault(access, this.model, false);
+			const message = await this.deps.remove!(this.model, false);
 			this.busy = false;
-			const left = held ? modelsLeft(this.deps, this.model, server) : [];
+			const left = held ? modelsLeft(this.deps, this.model, false) : [];
 			if (access && left.length > 0) {
 				const intro = `${message} ${t(DEFAULT_REMOVED)}`;
 				this.chooser = pageComponent(
@@ -512,7 +535,7 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 		let server: ServerValues | undefined | "reading" = "reading";
 		let changed = false;
 		let message: string | undefined;
-		// once the model or its server is removed, the page says so and offers nothing more.
+		// once the model is removed, the page says so and offers nothing more.
 		let removed = false;
 		// fork: the models to choose another default from, when the removal took the default.
 		let defaultChoices: Model<Api>[] = [];
@@ -528,26 +551,8 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 			title: modelKey(model),
 			description: "",
 			items: [],
-			onChange: (id) => {
-				if (id !== "sync-server" || removed) return;
-				message = t("Reading the server's model list…");
-				refresh();
-				context.requestRender();
-				deps.syncServer!(current)
-					.then(
-						(result) => {
-							message = result.message;
-							removed = result.gone;
-						},
-						(error: unknown) => {
-							message = error instanceof Error ? error.message : String(error);
-						},
-					)
-					.finally(() => {
-						refresh();
-						context.requestRender();
-					});
-			},
+			// Every row opens its own page.
+			onChange: () => {},
 			onClose: () => {
 				if (removed) return done(message);
 				const active = deps.current();
@@ -578,13 +583,39 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 			// A provider that reports nothing has no server column: the page's intro says so once.
 			const reported =
 				server === "reading" ? t("reading…") : server ? (setting.server ?? t("not reported")) : undefined;
-			return {
+			const shown = {
 				id: setting.key,
 				label: setting.label,
 				description: [reported === undefined ? "" : `${t("Server")}: ${reported}.`, t(ROW_HELP[setting.key])]
 					.filter(Boolean)
 					.join(" "),
 				currentValue: `${setting.prism}${setting.corrected ? " ✎" : ""}`,
+			};
+			// fork: one row per thinking level, as in the terminal.
+			if (setting.key === "thinkingLevels") {
+				return {
+					...shown,
+					...paged((_current, close) =>
+						thinkingLevelsPage(
+							{
+								model: () => current,
+								correction: () => levelCorrection(deps.modelsPath, current),
+								server: () => serverLevels(read()),
+								write: async (map) => {
+									changed = true;
+									await writeThinkingLevelMap(deps.modelsPath, current, map);
+									current = (await deps.reload(current)) ?? current;
+									refresh();
+								},
+								requestRender: context.requestRender,
+							},
+							() => close(),
+						),
+					),
+				};
+			}
+			return {
+				...shown,
 				...paged((_current, close) => ({
 					kind: "input",
 					input: {
@@ -632,7 +663,7 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 				onCancel: () => close(),
 			})),
 		};
-		const removal = (id: "remove-model" | "remove-server", label: string): SettingItem => ({
+		const removal = (id: "remove-model", label: string): SettingItem => ({
 			id,
 			label,
 			description: "",
@@ -649,11 +680,10 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 				onSelect: async (value) => {
 					if (value === "remove") {
 						try {
-							const server = id === "remove-server";
-							const held = holdsDefault(context.defaultModel, current, server);
-							message = await deps.remove!(current, server);
+							const held = holdsDefault(context.defaultModel, current, false);
+							message = await deps.remove!(current, false);
 							removed = true;
-							defaultChoices = held && context.defaultModel ? modelsLeft(deps, current, server) : [];
+							defaultChoices = held && context.defaultModel ? modelsLeft(deps, current, false) : [];
 							if (defaultChoices.length > 0) message = `${message} ${t(DEFAULT_REMOVED)}`;
 							else if (held) message = `${message} ${t(NO_DEFAULT_LEFT)}`;
 						} catch (error) {
@@ -705,14 +735,6 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 				.join("\n");
 			const actions = pageActions(deps, current, rows).map((action): SettingItem => {
 				if (action.id === "clear") return remove;
-				if (action.id === "sync-server")
-					return {
-						id: action.id,
-						label: action.label,
-						description: "",
-						currentValue: "update",
-						values: ["update"],
-					};
 				return removal(action.id, action.label);
 			});
 			page.items.splice(0, page.items.length, ...shownRows.map(row), ...actions);
@@ -736,7 +758,10 @@ function modelSettingsPage(deps: ModelPageDeps, model: Model<Api>, context: Sect
 	};
 }
 
-/** The Models domain's section: one row per model, and in the search one row per setting of each model. */
+/**
+ * The Models domain's section: one row per provider with something to do on it, one row per model, and
+ * in the search one row per setting of each model.
+ */
 export function modelPagesSection(deps: ModelPageDeps): SettingsSection {
 	const models = () => {
 		const list = deps.models();
@@ -759,7 +784,8 @@ export function modelPagesSection(deps: ModelPageDeps): SettingsSection {
 			const corrections = readAllCorrections(deps.modelsPath);
 			const capabilities = readAllCapabilities(deps.capabilitiesFile);
 			const current = deps.current();
-			return models().map((model) => {
+			const listed = models();
+			const modelItems = listed.map((model): SettingItem => {
 				const rows = settingRows(
 					model,
 					corrections(model.provider, model.id),
@@ -776,6 +802,7 @@ export function modelPagesSection(deps: ModelPageDeps): SettingsSection {
 					...withPage(modelSettingsPage(deps, model, context)),
 				};
 			});
+			return [...providerItems(deps, listed, context), ...modelItems];
 		},
 		searchItems: (context) => {
 			const corrections = readAllCorrections(deps.modelsPath);

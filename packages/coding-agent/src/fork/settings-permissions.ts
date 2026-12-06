@@ -7,7 +7,7 @@
  */
 import type { SettingItem } from "@earendil-works/pi-tui";
 import { saveGlobalSetting } from "./global-settings.ts";
-import { t } from "./i18n/index.ts";
+import { fill, labelled, t } from "./i18n/index.ts";
 import type { Mode } from "./permissions.ts";
 import { type SandboxSettings, SandboxSettingsError } from "./sandbox/layout.ts";
 import { shown } from "./settings-domains.ts";
@@ -59,8 +59,11 @@ export interface PermissionSettingsDeps {
 	sandbox(): SandboxSettings;
 	/** Saves one sandbox setting and applies it to the session; throws when settings.json cannot be written. */
 	saveSandbox(path: readonly string[], value: unknown): void | Promise<void>;
-	/** The sandbox's state now, as `/sandbox` printed it; `broken` when it is on but does not work. */
-	sandboxState(): { label: string; lines: string[]; broken: boolean };
+	/**
+	 * The sandbox's state now, as `/sandbox` printed it; `broken` when it is on but does not work, `error` saying
+	 * why, already in words.
+	 */
+	sandboxState(): { label: string; lines: string[]; broken: boolean; error?: string };
 	/** Starts the session's sandbox again, after the user fixed what stopped it, and says how it went. */
 	checkSandbox(): void | Promise<void>;
 	/** Shows a failure to save a setting changed in place (lists show theirs on their page). */
@@ -80,7 +83,6 @@ const ADVANCED = new Set([
 	// what the agent reads; the rules' syntax, hosts, exceptions and the sandbox's finer switches are advanced.
 	"perm-rules",
 	"scope-max-minutes",
-	"sandbox-modes",
 	"sandbox-ask-hosts",
 	"sandbox-allow-hosts",
 	"sandbox-deny-hosts",
@@ -96,6 +98,9 @@ const ADVANCED = new Set([
 ]);
 
 const onOff = (on: boolean) => (on ? "on" : "off");
+/** The simple interface's sandbox switch, for the session's mode. */
+const SANDBOX_ON = "on in this mode";
+const SANDBOX_OFF = "off in this mode";
 
 function summary(values: readonly string[], none = "none"): string {
 	if (values.length === 0) return none;
@@ -289,6 +294,79 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 		};
 	};
 
+	/**
+	 * fork: the sandbox's row. Simple interface: a switch for the session's mode,
+	 * or, while the sandbox is broken, its state and why (Check the sandbox again follows). Advanced interface: one
+	 * page with a switch per mode and /sandbox's technical lines (hosts, D-Bus, settings file).
+	 */
+	const sandboxRow = (
+		context: SectionContext,
+		state: ReturnType<PermissionSettingsDeps["sandboxState"]>,
+		sandbox: SandboxSettings,
+	): SettingItem => {
+		const description =
+			"Where commands run: in the sandbox, they write only to the project and caches, see no keys or credentials, and reach only the sites you allow (also /sandbox).";
+		if (!context.advanced()) {
+			if (state.broken)
+				return {
+					id: "sandbox-state",
+					label: "Sandbox",
+					description,
+					currentValue: state.label,
+					...paged((_value, done) => ({
+						kind: "text",
+						title: "Sandbox",
+						lines: [
+							labelled("Sandbox", fill("broken: {0}", t(state.error ?? state.label))),
+							t("Shell commands are blocked until it works; nothing runs outside it."),
+							t("Fix it as said above, then choose Check the sandbox again."),
+						],
+						done: () => done(),
+					})),
+				};
+			return {
+				id: "sandbox-state",
+				label: "Sandbox",
+				description:
+					"On: this mode's shell commands run in the sandbox, where they write only to the project and caches, see no keys or credentials, and reach only the sites you allow. Each permission mode keeps its own choice (also /sandbox).",
+				currentValue: sandbox.modes[deps.mode()] ? SANDBOX_ON : SANDBOX_OFF,
+				values: [SANDBOX_ON, SANDBOX_OFF],
+			};
+		}
+		return {
+			id: "sandbox-state",
+			label: "Sandbox",
+			description,
+			currentValue: state.label,
+			...paged((_value, done) => {
+				let changed = false;
+				return {
+					kind: "rows",
+					title: "Sandbox",
+					// The switches first in words, then /sandbox's lines: hosts, D-Bus, the settings file.
+					description: [
+						t("Shell commands of the modes switched on below run in the sandbox."),
+						"",
+						...state.lines,
+					].join("\n"),
+					items: SANDBOX_MODES.map((mode) =>
+						shown({
+							id: mode,
+							label: mode,
+							currentValue: onOff(deps.sandbox().modes[mode]),
+							values: ["on", "off"],
+						}),
+					),
+					onChange: async (mode, value) => {
+						await save(["modes", mode], value === "on");
+						changed = true;
+					},
+					onClose: () => done(changed ? "changed" : undefined),
+				};
+			}),
+		};
+	};
+
 	return {
 		domain: "permissions",
 		items: (context) => {
@@ -473,14 +551,7 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 						}),
 					),
 				},
-				{
-					id: "sandbox-state",
-					label: "Sandbox",
-					description:
-						"Where commands run: in the sandbox, they write only to the project and caches, see no keys or credentials, and reach only the sites you allow (also /sandbox).",
-					currentValue: state.label,
-					...paged((_value, done) => ({ kind: "text", title: "Sandbox", lines: state.lines, done: () => done() })),
-				},
+				sandboxRow(context, state, sandbox),
 				// fork: a broken sandbox is fixed from here, without restarting.
 				...(state.broken
 					? [
@@ -494,33 +565,6 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 							},
 						]
 					: []),
-				{
-					id: "sandbox-modes",
-					label: "In modes",
-					description: "The permission modes whose shell commands run in the sandbox.",
-					currentValue: sandboxModes.length === 0 ? "none" : sandboxModes.map((mode) => t(mode)).join(", "),
-					...paged((_value, done) => {
-						let changed = false;
-						return {
-							kind: "rows",
-							title: "In modes",
-							description: "Shell commands of these modes run in the sandbox.",
-							items: SANDBOX_MODES.map((mode) =>
-								shown({
-									id: mode,
-									label: mode,
-									currentValue: onOff(deps.sandbox().modes[mode]),
-									values: ["on", "off"],
-								}),
-							),
-							onChange: async (mode, value) => {
-								await save(["modes", mode], value === "on");
-								changed = true;
-							},
-							onClose: () => done(changed ? "changed" : undefined),
-						};
-					}),
-				},
 				{
 					id: "sandbox-ask-hosts",
 					label: "Ask for new hosts",
@@ -641,6 +685,9 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 					const mode = deps.modes().find((candidate) => candidate === value);
 					if (mode) await deps.setDefaultMode(mode);
 				} else if (id === "sandbox-check") await deps.checkSandbox();
+				// The simple interface's switch: this mode's commands in the sandbox, as the window's /perm box does.
+				else if (id === "sandbox-state" && (value === SANDBOX_ON || value === SANDBOX_OFF))
+					await save(["modes", deps.mode()], value === SANDBOX_ON);
 				else if (id === "sandbox-ask-hosts") await save(["network", "askNewHosts"], value === "on");
 				else if (id === "sandbox-user-commands") await save(["userCommands"], value === "on");
 				else if (id === "sandbox-git-signing") await save(["gitSigning"], value === "on");

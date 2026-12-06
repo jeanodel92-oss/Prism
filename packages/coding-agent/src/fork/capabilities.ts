@@ -4,7 +4,8 @@
  * Every result has three states: "yes" (confirmed by the server), "no" (the server says it is
  * absent) and "unknown" (the server does not say). Missing metadata is "unknown", never "no".
  *
- * Only reads: GET requests, plus Ollama's POST /api/show, which reads a model's manifest. Nothing
+ * Only reads: GET requests, plus Ollama's POST /api/show, which reads a model's manifest, and vLLM's
+ * POST /tokenize and /detokenize, which render a prompt with the chat template and its tokenizer. Nothing
  * loads, unloads or reconfigures a model: llama.cpp's /props is asked without `?model=`, except in
  * router mode, where it is asked only for a model the router lists as loaded, with `autoload=false`
  * (without it, that request would load the model). No endpoint that runs the model is called.
@@ -20,7 +21,7 @@ import { fill, t } from "./i18n/index.ts";
 
 export type Tri = "yes" | "no" | "unknown";
 
-export type ServerKind = "llama.cpp" | "ollama" | "lmstudio" | "generic";
+export type ServerKind = "llama.cpp" | "ollama" | "lmstudio" | "vLLM" | "generic";
 
 export interface DetectedModel {
 	id: string;
@@ -68,9 +69,15 @@ function outputLimit(value: unknown): number | "unlimited" | undefined {
 }
 
 export interface TemplateThinking {
-	/** `chat_template_kwargs` to send, with pi's thinking variables. */
-	kwargs: Record<string, ChatTemplateKwargValue>;
-	/** pi thinking level to template value; null marks a level the template does not accept. */
+	/**
+	 * `chat_template_kwargs` to send, with pi's thinking variables. Absent: the level goes as the top-level
+	 * `reasoning_effort`, which the server passes to the template itself (vLLM).
+	 */
+	kwargs?: Record<string, ChatTemplateKwargValue>;
+	/**
+	 * pi thinking level to the value sent; null marks a level the server does not accept or does not tell apart
+	 * from another one. An absent level is sent as its own name, and xhigh and max are then not offered.
+	 */
 	levels: ThinkingLevelMap;
 }
 
@@ -186,7 +193,7 @@ function isMaya(props: Json): boolean {
 }
 
 function withThinkingSwitch(thinking: TemplateThinking): TemplateThinking {
-	if (thinking.kwargs.enable_thinking || thinking.levels.off !== null) return thinking;
+	if (thinking.kwargs?.enable_thinking || thinking.levels.off !== null) return thinking;
 	const { off: _off, ...levels } = thinking.levels;
 	return { kwargs: { enable_thinking: { $var: "thinking.enabled" }, ...thinking.kwargs }, levels };
 }
@@ -376,12 +383,125 @@ function detectLmStudio(listed: unknown[], modelIds: string[]): DetectedServer {
 	};
 }
 
-/** Detects the server kind and what it says about each model. Never throws on missing metadata. */
+/** The conversation vLLM renders once per effort: what changes between renderings is what the effort does. */
+const VLLM_PROBE_MESSAGES = [{ role: "user", content: "Hi" }];
+
+/** When several levels render the same, the one kept is the first of these among them: the most standard name. */
+const VLLM_PREFERRED_LEVELS: readonly (typeof EFFORT_LEVELS)[number][] = [
+	"medium",
+	"high",
+	"low",
+	"xhigh",
+	"minimal",
+	"max",
+];
+
+function mentions(text: string, level: string): boolean {
+	return new RegExp(`\\b${level}\\b`, "i").test(text);
+}
+
+/**
+ * fork: which `reasoning_effort` values a model served by vLLM really tells apart. vLLM renders the same
+ * tiny conversation with each value through POST /tokenize (the chat template and tokenizer only, the model does not
+ * run); one Prism level is kept per distinct rendering. Among levels that render the same, the one whose name the
+ * rendering itself contains wins (the template may write the effort it applies), otherwise the most standard name.
+ * Off sends "none", which vLLM accepts and pi's "off" is not; a level that renders like "none" is hidden. Nothing is
+ * model-specific: only renderings are compared.
+ *
+ * Without /tokenize, off still sends "none" and the other levels are sent as before. When every value renders the
+ * same, the template does not read the effort: nothing is set, as for a server Prism cannot read.
+ */
+async function vllmThinking(
+	root: string,
+	id: string,
+	apiKey: string | undefined,
+	signal: AbortSignal | undefined,
+): Promise<TemplateThinking | undefined> {
+	const tokensByEffort = new Map<string, number[]>();
+	for (const effort of ["none", ...EFFORT_LEVELS]) {
+		const body = { model: id, messages: VLLM_PROBE_MESSAGES, reasoning_effort: effort };
+		const tokens = record(await readJson(`${root}/tokenize`, apiKey, signal, body))?.tokens;
+		if (Array.isArray(tokens) && tokens.every((token) => typeof token === "number")) {
+			tokensByEffort.set(effort, tokens);
+		}
+	}
+	if (tokensByEffort.size === 0) return { levels: { off: "none" } };
+	const groups = new Map<string, string[]>();
+	for (const [effort, tokens] of tokensByEffort) {
+		const key = tokens.join(",");
+		groups.set(key, [...(groups.get(key) ?? []), effort]);
+	}
+	if (groups.size < 2) return undefined;
+
+	const texts = new Map<string, string>();
+	for (const [key, efforts] of groups) {
+		const body = { model: id, tokens: tokensByEffort.get(efforts[0]!) };
+		const prompt = record(await readJson(`${root}/detokenize`, apiKey, signal, body))?.prompt;
+		texts.set(key, typeof prompt === "string" ? prompt : "");
+	}
+	const kept = new Set<string>();
+	for (const [key, efforts] of groups) {
+		// The "none" rendering is Prism's off: the levels that render like it add nothing.
+		if (efforts.includes("none")) continue;
+		const text = texts.get(key) ?? "";
+		const named = efforts.filter(
+			(effort) => mentions(text, effort) && ![...texts.values()].every((other) => mentions(other, effort)),
+		);
+		const pool = named.length > 0 ? named : efforts;
+		const choice = VLLM_PREFERRED_LEVELS.find((level) => pool.includes(level));
+		if (choice) kept.add(choice);
+	}
+	// A value the server refused is not offered: vLLM checks the value before rendering.
+	const levels: ThinkingLevelMap = { off: tokensByEffort.has("none") ? "none" : null };
+	for (const level of EFFORT_LEVELS) levels[level] = kept.has(level) ? level : null;
+	return { levels };
+}
+
+/**
+ * fork: vLLM's /v1/models marks its entries `owned_by: "vllm"` and gives `max_model_len`, the context
+ * it allocated. It reports neither images, tools nor an output limit.
+ */
+async function detectVllm(
+	root: string,
+	entries: (Json | undefined)[],
+	modelIds: string[],
+	apiKey: string | undefined,
+	signal: AbortSignal | undefined,
+	probeThinking: boolean,
+): Promise<DetectedServer> {
+	const models: DetectedModel[] = [];
+	for (const id of modelIds) {
+		const entry = entries.find((candidate) => candidate?.id === id);
+		if (!entry) {
+			models.push(unknownModel(id));
+			continue;
+		}
+		const thinking = probeThinking ? await vllmThinking(root, id, apiKey, signal) : undefined;
+		const levels = Object.values(thinking?.levels ?? {});
+		models.push({
+			...unknownModel(id),
+			contextWindow: positive(entry.max_model_len),
+			// Renderings that differ by effort are a thinking model's.
+			reasoning: levels.some((value) => typeof value === "string" && value !== "none") ? "yes" : "unknown",
+			...(thinking ? { thinking } : {}),
+		});
+	}
+	return { kind: "vLLM", models };
+}
+
+/**
+ * Detects the server kind and what it says about each model. Never throws on missing metadata.
+ *
+ * fork: `probeThinking: false` skips vLLM's thinking probe (/tokenize, 14 requests
+ * per model), for the model settings page; its thinking levels and reasoning then stay unknown here and are read
+ * from the last detection kept in capabilities.json. The probe runs at /login and at the server's model list update.
+ */
 export async function detectCapabilities(
 	baseUrl: string,
 	modelIds: string[],
 	apiKey?: string,
 	signal?: AbortSignal,
+	options: { probeThinking?: boolean } = {},
 ): Promise<DetectedServer> {
 	const root = serverRoot(baseUrl);
 	const props = record(await readJson(`${root}/props`, apiKey, signal));
@@ -393,6 +513,11 @@ export async function detectCapabilities(
 	if (typeof version?.version === "string") return detectOllama(root, modelIds, apiKey, signal);
 	const lmStudio = record(await readJson(`${root}/api/v1/models`, apiKey, signal));
 	if (Array.isArray(lmStudio?.models)) return detectLmStudio(lmStudio.models, modelIds);
+	const listed = record(await readJson(`${root}/v1/models`, apiKey, signal));
+	const entries = Array.isArray(listed?.data) ? listed.data.map(record) : [];
+	if (entries.some((entry) => entry?.owned_by === "vllm")) {
+		return detectVllm(root, entries, modelIds, apiKey, signal, options.probeThinking !== false);
+	}
 	return { kind: "generic", models: modelIds.map(unknownModel) };
 }
 
@@ -420,7 +545,13 @@ export function describeCapabilities(server: DetectedServer): string[] {
 	];
 }
 
-/** Thinking levels the template accepts, in pi's order, `off` first when it can be turned off. */
+/**
+ * Thinking levels the server accepts, in pi's order, `off` first when it can be turned off. As pi offers them: a
+ * level left unset is offered, except xhigh and max.
+ */
 export function thinkingLevelNames(thinking: TemplateThinking): string[] {
-	return ["off", ...EFFORT_LEVELS].filter((level) => thinking.levels[level as keyof ThinkingLevelMap] !== null);
+	return ["off", ...EFFORT_LEVELS].filter((level) => {
+		const value = thinking.levels[level as keyof ThinkingLevelMap];
+		return value !== null && (value !== undefined || (level !== "xhigh" && level !== "max"));
+	});
 }

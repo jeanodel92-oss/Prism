@@ -11,6 +11,7 @@ import {
 	type ProviderHeaders,
 } from "@earendil-works/pi-ai";
 import type { KeyId } from "@earendil-works/pi-tui";
+import type { SavedModelsAccess } from "../../fork/saved-models.ts"; // fork
 import { cloneSharingStrings } from "../../fork/share-strings-clone.ts";
 import { type Theme, theme } from "../../modes/interactive/theme/theme.ts";
 import type { CacheWarmingAction } from "../cache-warmer.ts";
@@ -367,6 +368,7 @@ export class ExtensionRunner {
 	private getModel: () => Model<any> | undefined = () => undefined;
 	private getScopedModels: () => readonly ScopedModel[] = () => [];
 	private addToScopeFn: ((models: readonly Model<any>[]) => void) | undefined; // fork
+	private savedModels: SavedModelsAccess | undefined; // fork
 	private isIdleFn: () => boolean = () => true;
 	private isProjectTrustedFn: () => boolean = () => true;
 	private getSignalFn: () => AbortSignal | undefined = () => undefined;
@@ -442,6 +444,7 @@ export class ExtensionRunner {
 		this.getModel = contextActions.getModel;
 		this.getScopedModels = contextActions.getScopedModels;
 		this.addToScopeFn = contextActions.addToScope; // fork
+		this.savedModels = contextActions.savedModels; // fork
 		this.isIdleFn = contextActions.isIdle;
 		this.isProjectTrustedFn = contextActions.isProjectTrusted;
 		this.getSignalFn = contextActions.getSignal;
@@ -910,6 +913,11 @@ export class ExtensionRunner {
 			addToScope(models) {
 				runner.assertActive();
 				runner.addToScopeFn?.(models);
+			},
+			// fork: saved-models.ts, the saved model list follows removed models.
+			get savedModels() {
+				runner.assertActive();
+				return runner.savedModels;
 			},
 			get thinkingLevel() {
 				runner.assertActive();

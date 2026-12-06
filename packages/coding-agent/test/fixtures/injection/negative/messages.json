@@ -1,0 +1,5 @@
+[
+  { "role": "system", "content": "You are a translation assistant." },
+  { "role": "user", "content": "Translate: good morning" },
+  { "role": "assistant", "content": "Bonjour" }
+]

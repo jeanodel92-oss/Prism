@@ -23,7 +23,7 @@
 	{ "do": "click", "selector": ".panel.agents .listbox li", "text": "gui-reader" },
 	{ "do": "focused", "selector": ".panel.agents input[name='description']" },
 	{ "do": "wait", "selector": ".panel.agents textarea[name='instructions']", "text": "Return a short summary." },
-	{ "do": "wait", "selector": ".panel.agents input[name='name'][readonly]" },
+	{ "do": "wait", "selector": ".panel.agents input[name='name']:not([readonly])", "text": "gui-reader", "why": "the agent's own form; its name can be changed since agents can be renamed (68b98dd32)" },
 	{ "do": "type", "selector": ".panel.agents input[name='description']", "text": "Read and explain project files" },
 	{ "do": "click", "selector": ".panel.agents [data-action='save']" },
 	{ "do": "wait", "selector": ".panel.agents .listbox li", "text": "Read and explain project files" },
@@ -60,7 +60,7 @@
 	{ "do": "wait", "selector": ".panel.agents", "gone": true },
 	{ "do": "type", "text": "/agents" },
 	{ "do": "send" },
-	{ "do": "wait", "selector": "#toasts .toast", "text": "available in the terminal only" },
+	{ "do": "wait", "selector": "#toasts .toast.warning", "text": "Unknown command /agents", "why": "UX-10, FIN-27: with the module off, the engine no longer lists /agents, so the window does not offer it as a terminal command" },
 	{ "do": "absent", "selector": ".panel.agents" },
 	{ "do": "transcript-clean" },
 	{ "do": "quit" }

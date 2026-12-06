@@ -4,7 +4,8 @@ import { PrismScene } from "./prism-scene.js";
 // The welcome scene: the eclipse or the prism, chosen once per window, both Prism's own vector drawings
 //. The prism shows on Prism's dark page and, in daylight, on
 // its light one; the eclipse on the dark page. The scene stays behind the conversation, out of focus. Nothing runs
-// while the welcome is hidden. Without a drawing in the page, the site's optical shader (site/optics.js, copied at
+// while the welcome is hidden, nor while the window is not in front (it cost 20 to 25 % of a core and ~5 % of the GPU on a window left open behind others)
+// . Without a drawing in the page, the site's optical shader (site/optics.js, copied at
 // build time) draws the phase instead, or its still image without WebGL, the site files, or animations.
 //
 // The shader draws on a canvas outside the page and the page shows a 2D copy of each frame
@@ -52,6 +53,9 @@ export class WelcomeScene {
 		this.start = performance.now();
 		this.mouse = [0, 0];
 		this.target = [0, 0];
+		// Time spent paused, taken out of the vector scene's clock so it resumes where it stopped instead of jumping.
+		this.paused = 0;
+		this.stoppedAt = 0;
 		// The drawing loop under way: stopping starts a new one, so a frame asked before a stop and run after a resume
 		// does not carry on as a second loop.
 		this.loop = 0;
@@ -69,6 +73,7 @@ export class WelcomeScene {
 		);
 		new ResizeObserver(() => this.#resize()).observe(container);
 		document.addEventListener("visibilitychange", () => this.#update());
+		for (const name of ["focus", "blur"]) window.addEventListener(name, () => this.#update());
 	}
 
 	setAnimated(animate) {
@@ -105,14 +110,16 @@ export class WelcomeScene {
 		this.isVector = vector;
 		// The vector scene runs only while the welcome shows: behind the conversation it is blurred, and redrawing what
 		// moves under a blur would repaint the whole blurred layer each frame.
+		const front = !document.hidden && document.hasFocus();
 		const run = vector
-			? this.wanted && !document.hidden && this.visible
-			: this.wanted && Boolean(window.PrismOptics) && !this.#gaveUp() && !document.hidden && (this.visible || this.#showing());
+			? this.wanted && front && this.visible
+			: this.wanted && Boolean(window.PrismOptics) && !this.#gaveUp() && front && (this.visible || this.#showing());
 		if (vector && !run && !this.drawnVector) {
 			this.vector.draw(performance.now(), [0, 0], true);
 			this.drawnVector = true;
 		}
 		if (run && vector && !this.running) {
+			if (this.stoppedAt) this.paused += performance.now() - this.stoppedAt;
 			this.running = true;
 			this.drawnVector = true;
 			this.#next();
@@ -190,6 +197,7 @@ export class WelcomeScene {
 		this.running = false;
 		this.loop++;
 		this.drawn = false;
+		this.stoppedAt = performance.now();
 		if (this.isVector) return;
 		this.#release();
 		this.view = null;
@@ -234,7 +242,7 @@ export class WelcomeScene {
 		}
 		if (now - this.last >= FRAME_MS && this.isVector) {
 			this.#ease(now);
-			this.vector.draw(now, this.mouse);
+			this.vector.draw(now - this.paused, this.mouse);
 		} else if (now - this.last >= FRAME_MS) {
 			if ((this.source.width !== this.size[0] || this.source.height !== this.size[1]) && now - this.resized >= RESIZE_MS) {
 				this.#source();

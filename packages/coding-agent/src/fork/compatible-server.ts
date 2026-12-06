@@ -63,12 +63,11 @@ function detectedModelFields(server: CompatibleServer, id: string): Record<strin
 		...(maxTokens ? { maxTokens } : {}),
 		...(model.vision !== "no" ? { input: ["text", "image"] } : {}),
 		...(model.reasoning !== "no" ? { reasoning: true } : {}),
-		// fork: the levels the chat template accepts, sent as chat_template_kwargs.
-		...(model.thinking
-			? {
-					thinkingLevelMap: model.thinking.levels,
-					compat: { thinkingFormat: "chat-template", chatTemplateKwargs: model.thinking.kwargs },
-				}
+		// fork: the levels the chat template accepts, sent as chat_template_kwargs; without kwargs (vLLM), as
+		// the top-level reasoning_effort pi sends by default.
+		...(model.thinking ? { thinkingLevelMap: model.thinking.levels } : {}),
+		...(model.thinking?.kwargs
+			? { compat: { thinkingFormat: "chat-template", chatTemplateKwargs: model.thinking.kwargs } }
 			: {}),
 	};
 }

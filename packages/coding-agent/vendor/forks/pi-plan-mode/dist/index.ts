@@ -51,8 +51,9 @@ import {
 
 // src/plan-mode.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { watch } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, watch } from "node:fs";
+// prism-fork: extname and resolve name a free file for the ready checklist's "save to a file".
+import { basename, dirname, extname, resolve } from "node:path";
 import { stripVTControlCharacters as stripVTControlCharacters2 } from "node:util";
 
 // src/command.ts
@@ -179,7 +180,7 @@ You are in Plan Mode, a Codex-like collaboration mode for producing a decision-c
 - Stay in Plan Mode until a developer or extension explicitly exits it.
 - Treat requests to implement as requests to plan the implementation; do not edit files or carry out the plan.
 - Do not use update_plan/TODO tooling in Plan Mode; Plan Mode is conversational planning, not execution progress tracking.
-- Plan Mode keeps the session's model-visible tool schemas unchanged and enforces a runtime policy allowlist. Non-built-in tools are denied by default and may be allowed only when already active in Pi and explicitly selected by the user at their own risk.
+- ${prismPlanToolsSentence()} and enforces a runtime policy allowlist. Non-built-in tools are denied by default and may be allowed only when already active in Pi and explicitly selected by the user at their own risk.
 - Do not perform mutating actions: no edit/write tools, no patching, no formatting that rewrites files, no dependency installation, no commits, no migrations.
 
 ## Phase 1 \u2014 Ground in the environment
@@ -745,6 +746,8 @@ function createPlanActionController(options) {
         planThinkingLevel: options.getThinkingLevel(),
         implementationDefaults: configuredDefaults(),
         hasReadyPlan: options.getState().latestPlan !== void 0,
+        // prism-fork: a ready plan's choices are a checklist (see FORK.md).
+        ...options.checklist(ctx, lifecycle),
         implementationOutcome: options.implementationOutcome,
         getExportDestination: () => options.getExportDestination(ctx),
         ...lifecycle,
@@ -767,6 +770,8 @@ function createPlanActionController(options) {
         ...lifecycle,
         planThinkingLevel: options.getThinkingLevel(),
         implementationDefaults: configuredDefaults(),
+        // prism-fork: a ready plan's choices are a checklist (see FORK.md).
+        ...options.checklist(ctx, lifecycle),
         implementationOutcome: options.implementationOutcome,
         getExportDestination: () => options.getExportDestination(ctx),
         implementHere: () => options.implementHere(ctx),
@@ -817,7 +822,8 @@ function updatePlanModeUi(ctx, state, toolSummary) {
   if (state.enabled && state.latestPlan) {
     lines = [prismText("Proposed plan ready"), prismText("Use /plan to implement, save, revise, or exit Plan mode.")];
   } else if (state.enabled) {
-    lines = [prismText("Plan mode: planning"), toolSummary(), prismText("Finish with plan_mode_complete when decision-ready.")];
+    // prism-fork: the widget tells the user what the model does; plan_mode_complete is the model's step.
+    lines = [prismText("Plan mode: planning"), toolSummary(), prismText("The model explores and asks its questions without changing anything, then proposes a plan.")];
   } else if (state.savedPlan) {
     lines = [prismText("Plan saved for later"), prismText("Use /plan to show, implement, or clear it.")];
   } else if (state.activeImplementation) {
@@ -1101,6 +1107,8 @@ function planMode(pi, dependencies = {}) {
     implementHere: startImplementation,
     implementFresh: startFreshImplementation,
     exportPlan,
+    // prism-fork: what the ready checklist offers and runs (see FORK.md).
+    checklist: prismChecklistOptions,
     settings: showSettings,
     save: savePlanForLater,
     stay: updateUi,
@@ -1176,6 +1184,8 @@ function planMode(pi, dependencies = {}) {
           prismUi(ctx.ui).notify("Plan mode is already active.", "info");
           return;
         }
+        // prism-fork: Plan and Goal never on together (see FORK.md).
+        if (!await prismMayStartPlan(ctx) || state.enabled) return;
         if (enterPlanMode(ctx)) {
           prismUi(ctx.ui).notify("Plan mode enabled. I will explore and plan, but not modify files.", "info");
         }
@@ -1236,6 +1246,8 @@ function planMode(pi, dependencies = {}) {
       }
       if (prompt) {
         if (savedPlanBlocksNewWorkflow(ctx, state.savedPlan !== void 0 && !state.enabled)) return;
+        // prism-fork: Plan and Goal never on together (see FORK.md).
+        if (!state.enabled && !await prismMayStartPlan(ctx)) return;
         enterPlanModeWithPrompt(prompt, ctx);
         return;
       }
@@ -1267,7 +1279,20 @@ function planMode(pi, dependencies = {}) {
     }
     const shortcut = configuredPlanModeToggleShortcut(settings);
     // prism-fork: Prism's composer shows a Plan switch; clicking it runs the same toggle (see FORK.md).
-    publishedPlanBridge = { toggle: (ctx) => togglePlanMode(ctx), shortcut, enabled: () => state.enabled };
+    publishedPlanBridge = {
+      toggle: (ctx) => togglePlanMode(ctx),
+      shortcut,
+      enabled: () => state.enabled,
+      // prism-fork: Prism asks to leave Plan mode before a goal starts (src/fork/mode-exclusivity.ts).
+      ready: () => state.enabled && Boolean(state.latestPlan?.trim()),
+      exit: (ctx) => {
+        if (!state.enabled) return true;
+        const notification = planModeDisableNotification();
+        if (!exitPlanMode(ctx)) return false;
+        prismUi(ctx.ui).notify(notification, "info");
+        return true;
+      }
+    };
     globalThis[Symbol.for("prism.plan-mode")] = publishedPlanBridge;
     if (shortcut) {
       pi.registerShortcut(shortcut, {
@@ -1667,6 +1692,151 @@ ${intent.plan}`,
       if (!isStaleExtensionContextError(error)) throw error;
     }
   });
+  // prism-fork: the Plan helpers are declared to the model only in Plan mode, when
+  // Prism's `modeToolsWhenActive` setting says so (src/fork/mode-tools.ts). They stay registered and active.
+  pi.on("context_with_system", (event) => {
+    if (state.enabled) return;
+    const messages = globalThis[Symbol.for("prism.hideModeTools")]?.(event.messages, REQUIRED_PLAN_MODE_TOOL_NAMES);
+    return messages ? { messages } : void 0;
+  });
+  // prism-fork: the ready checklist's "/init first" runs /init, then implements once its run
+  // settled with the project set up. The plan waits saved for later meanwhile, so nothing is lost if /init stops.
+  let prismAfterInit;
+  pi.on("agent_start", (_event, ctx) => {
+    if (prismAfterInit?.session === ctx.sessionManager) prismAfterInit.started = true;
+  });
+  pi.on("agent_end", (event, ctx) => {
+    if (prismAfterInit?.started && prismAfterInit.session === ctx.sessionManager) {
+      prismAfterInit.outcome = latestAssistantStopReason(event.messages) ?? "stop";
+    }
+  });
+  pi.on("agent_settled", async (_event, ctx) => {
+    const pending = prismAfterInit;
+    if (!pending?.started || pending.outcome === void 0 || pending.session !== ctx.sessionManager) return;
+    if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+    prismAfterInit = void 0;
+    if (state.enabled || state.savedPlan !== pending.saved) return;
+    const init = globalThis[Symbol.for("prism.init")];
+    if (pending.outcome !== "stop" || init?.status?.(ctx) !== "initialised") {
+      prismUi(ctx.ui).notify("The implementation did not start: /init did not finish. The plan is saved: open /plan to implement it.", "warning");
+      return;
+    }
+    await prismContinueSavedPlan(ctx, pending.goal, pending.planFile);
+  });
+  pi.on("session_start", () => {
+    prismAfterInit = void 0;
+  });
+  pi.on("session_tree", () => {
+    prismAfterInit = void 0;
+  });
+  // prism-fork: what the ready checklist offers (interactive-ui `planChecklist`): /init first
+  // when the project is not set up (Prism's project continuity), a goal when the goal module is loaded, a copy in a
+  // file that does not exist yet.
+  function prismChecklistOptions(ctx, lifecycle) {
+    const plan = state.enabled ? state.latestPlan?.trim() ?? "" : "";
+    const init = globalThis[Symbol.for("prism.init")]?.status?.(ctx);
+    const goals = globalThis[Symbol.for("prism.goal")];
+    const needsFile = prismGoalObjective(plan) === void 0;
+    return {
+      checklist: {
+        init: init === "new" ? { description: "Before implementing, the model writes AGENTS.md and the project/ documents from this plan." } : init === "agents-file" ? { description: "Before implementing, the model adds to AGENTS.md and writes the project/ documents from this plan." } : void 0,
+        goal: goals ? {
+          description: needsFile ? "Goal mode: the model keeps working until the plan is done and verified. The plan is too long for a goal: the goal refers to its file, saved too." : "Goal mode: the model keeps working until the plan is done and verified.",
+          needsFile
+        } : void 0,
+        file: { description: prismFill("Writes {path}; an existing file is never replaced.", { path: prismFreeExportPath(ctx) }) }
+      },
+      runChecklist: (ticks, action, signal) => prismRunChecklist(ctx, ticks, action, signal, lifecycle.isCurrent),
+      saveToFile: (signal) => prismExportCopy(ctx, signal, lifecycle.isCurrent)
+    };
+  }
+  // A file name the export will not refuse: the configured one, else the same with -2, -3…
+  function prismFreeExportPath(ctx) {
+    const configured = configuredPlanExportPath(settings);
+    const free = (path) => !existsSync(resolve(ctx.cwd, path.startsWith("@") ? path.slice(1) : path));
+    if (free(configured)) return configured;
+    const extension = extname(configured);
+    const stem = configured.slice(0, configured.length - extension.length);
+    for (let index = 2; index < 100; index += 1) {
+      if (free(`${stem}-${index}${extension}`)) return `${stem}-${index}${extension}`;
+    }
+    return configured;
+  }
+  // Exports the ready plan and stays in Plan mode: the checklist's action decides what comes next.
+  async function prismExportCopy(ctx, signal, isCurrent) {
+    const path = prismFreeExportPath(ctx);
+    const exported = await exportStoredPlan(state, path, ctx, { signal, isCurrent, getState: () => state }, configuredPlanExportPath(settings));
+    return exported ? resolve(ctx.cwd, path.startsWith("@") ? path.slice(1) : path) : void 0;
+  }
+  async function prismRunChecklist(ctx, ticks, action, signal, isCurrent) {
+    const plan = state.enabled ? state.latestPlan?.trim() : void 0;
+    if (!plan) {
+      prismUi(ctx.ui).notify("No completed plan is available to implement.", "warning");
+      return false;
+    }
+    if ((ticks.init || ticks.goal) && action !== "implement") return false;
+    if (action !== "stay" && !allowModeTransition(ctx, "leave or clear Plan mode")) return false;
+    let planFile;
+    if (ticks.file) {
+      planFile = await prismExportCopy(ctx, signal, isCurrent);
+      if (!planFile) return false;
+    }
+    if (action === "stay") {
+      updateUi(ctx);
+      return true;
+    }
+    if (action === "save") {
+      savePlanForLater(ctx);
+      return true;
+    }
+    if (action === "exit") {
+      if (exitPlanMode(ctx)) prismUi(ctx.ui).notify("Plan mode disabled. Proposed plan discarded.", "info");
+      return true;
+    }
+    if (!ticks.init && !ticks.goal) {
+      await startImplementation(ctx);
+      return true;
+    }
+    const init = globalThis[Symbol.for("prism.init")];
+    const goals = globalThis[Symbol.for("prism.goal")];
+    if (ticks.goal && (!goals || prismGoalObjective(plan, planFile) === void 0)) return false;
+    savePlanForLater(ctx, true);
+    const saved = state.savedPlan;
+    if (state.enabled || !saved) return false;
+    if (ticks.init) {
+      if (!init?.fromPlan?.(plan, ctx)) {
+        prismUi(ctx.ui).notify("/init could not start. The plan is saved: open /plan to implement it.", "warning");
+        return true;
+      }
+      prismAfterInit = { session: ctx.sessionManager, saved, goal: ticks.goal, planFile, started: false, outcome: void 0 };
+      prismUi(ctx.ui).notify("/init runs first: the implementation starts once the project is set up.", "info");
+      return true;
+    }
+    await prismContinueSavedPlan(ctx, ticks.goal, planFile);
+    return true;
+  }
+  // The saved plan carried out: as a goal, or implemented here as /plan › Implement here does for a saved plan.
+  async function prismContinueSavedPlan(ctx, goal, planFile) {
+    const saved = state.savedPlan;
+    if (!saved) return;
+    if (!goal) {
+      await startImplementation(ctx);
+      return;
+    }
+    const goals = globalThis[Symbol.for("prism.goal")];
+    const objective = prismGoalObjective(saved.plan, planFile);
+    if (goals && objective) await goals.start(objective, ctx);
+    if (goals?.current()?.status !== "active") {
+      prismUi(ctx.ui).notify("The goal did not start. The plan is saved: open /plan to implement it.", "warning");
+      return;
+    }
+    // The goal carries the plan from now on.
+    if (state.savedPlan === saved) {
+      state = { ...state, savedPlan: void 0 };
+      persistState();
+      updateUi(ctx);
+    }
+  }
   function enterPlanMode(ctx, candidate = state) {
     if (!state.enabled && !allowModeTransition(ctx, "start Plan mode")) return false;
     bindWorkflowSessionIfNeeded(ctx);
@@ -1810,13 +1980,15 @@ ${intent.plan}`,
   function readyPresentationIsCurrent(intent) {
     return completedPlanIsCurrent(intent) && readyPresentationIntent?.nonce === intent.nonce;
   }
-  function togglePlanMode(ctx) {
+  async function togglePlanMode(ctx) {
     if (state.enabled) {
       const notification = planModeDisableNotification();
       if (exitPlanMode(ctx)) prismUi(ctx.ui).notify(notification, "info");
       return;
     }
     if (savedPlanBlocksNewWorkflow(ctx, state.savedPlan !== void 0)) return;
+    // prism-fork: Plan and Goal never on together (see FORK.md).
+    if (!await prismMayStartPlan(ctx) || state.enabled) return;
     if (enterPlanMode(ctx)) {
       prismUi(ctx.ui).notify("Plan mode enabled. I will explore and plan, but not modify files.", "info");
     }
@@ -1832,7 +2004,8 @@ ${intent.plan}`,
     finalizationRequest.request(workflowGeneration);
     if (!sendPlanModeUserMessage(FINALIZE_PLAN_PROMPT, ctx)) finalizationRequest.reset();
   }
-  function savePlanForLater(ctx) {
+  // prism-fork: `prismQuiet` when the ready checklist saves the plan on the way to /init or a goal.
+  function savePlanForLater(ctx, prismQuiet = false) {
     const plan = state.enabled ? state.latestPlan?.trim() : void 0;
     if (!plan) {
       const message = "No completed plan is available to save.";
@@ -1863,7 +2036,7 @@ ${intent.plan}`,
     persistState();
     updateUi(ctx);
     releaseWorkflowOwner();
-    prismUi(ctx.ui).notify("Plan saved for later. Plan mode disabled.", "info");
+    if (!prismQuiet) prismUi(ctx.ui).notify("Plan saved for later. Plan mode disabled.", "info");
   }
   async function startFreshImplementation(ctx, menuIsCurrent, runtime, timing) {
     const retention = configuredImplementationPlanRetention(settings);
@@ -2088,14 +2261,17 @@ ${intent.plan}`,
         })
       ],
       ...lifecycle,
-      start: (signal) => {
+      // prism-fork: Plan and Goal never on together; the question comes once the menu closed.
+      start: async (signal) => {
         if (signal.aborted || !lifecycle.isCurrent()) return;
+        if (!await prismMayStartPlan(ctx) || !lifecycle.isCurrent() || state.enabled) return;
         if (enterPlanMode(ctx)) {
           prismUi(ctx.ui).notify("Plan mode enabled. I will explore and plan, but not modify files.", "info");
         }
       },
-      startWithTools: (names, signal) => {
+      startWithTools: async (names, signal) => {
         if (signal.aborted || !lifecycle.isCurrent()) return;
+        if (!await prismMayStartPlan(ctx) || !lifecycle.isCurrent() || state.enabled) return;
         const selectedToolNames = Array.from(
           new Set(names.filter((name) => activeToolNames.has(name) || retainedInactiveNames.has(name)))
         );
@@ -2123,7 +2299,9 @@ ${intent.plan}`,
       show: () => showStoredPlan(pi, ctx, state),
       exportPlan: (path, signal) => planExports.export(path, ctx, signal, lifecycle.isCurrent),
       settings: (signal) => showSettings(ctx, signal, lifecycle.isCurrent),
-      startNew: () => {
+      // prism-fork: Plan and Goal never on together.
+      startNew: async () => {
+        if (!await prismMayStartPlan(ctx) || state.enabled) return;
         if (enterPlanMode(ctx)) {
           prismUi(ctx.ui).notify("Plan mode enabled. I will explore and plan, but not modify files.", "info");
         }
@@ -2661,7 +2839,10 @@ ${intent.plan}`,
   function formatToolSummary() {
     const names = planModePolicyToolNames();
     // prism-fork: translated around the tool names, which stay as they are.
-    return prismFill("Plan policy allows: {tools}. Model-visible tools stay unchanged.", { tools: names.length > 0 ? names.join(", ") : prismText("none") });
+    // prism-fork: Plan mode's own tools reach the model only while it is on (Prism's
+    // modeToolsWhenActive setting); the line says so instead of "Model-visible tools stay unchanged".
+    const key = prismModeToolsWhenActive() ? "Plan policy allows: {tools}. The model also gets Plan mode's own tools; its other tools stay as they are." : "Plan policy allows: {tools}. Model-visible tools stay unchanged.";
+    return prismFill(key, { tools: names.length > 0 ? names.join(", ") : prismText("none") });
   }
   function toolByName(toolName) {
     return safeGetAllTools().find((candidate) => candidate.name === toolName);
@@ -2696,6 +2877,28 @@ function prismUi(ui) {
 // prism-fork: the same hook also translates plain presentation text.
 function prismText(text) {
   return globalThis[Symbol.for("prism.translateUi")]?.(text) ?? text;
+}
+// prism-fork: Plan and Goal never on together; Prism asks whether to leave Goal mode first
+// (src/fork/mode-exclusivity.ts). Without Prism, Plan mode starts as published.
+// prism-fork: whether Prism declares Plan mode's own tools to the model only while Plan mode is
+// on (setting modeToolsWhenActive, src/fork/mode-tools.ts). Without Prism, they are always declared.
+function prismModeToolsWhenActive() {
+  return globalThis[Symbol.for("prism.modeToolsWhenActive")]?.() === true;
+}
+// prism-fork: the Plan contract's sentence about the tool schemas, true for that setting.
+function prismPlanToolsSentence() {
+  return prismModeToolsWhenActive() ? "Plan Mode adds its own tools (plan_mode_question, plan_mode_complete) to the session's model-visible tool schemas, keeps the other schemas unchanged," : "Plan Mode keeps the session's model-visible tool schemas unchanged";
+}
+async function prismMayStartPlan(ctx) {
+  const leave = globalThis[Symbol.for("prism.leaveOtherMode")];
+  return typeof leave === "function" ? leave("plan", ctx) : true;
+}
+// prism-fork: a goal's objective holds at most 4,000 characters (pi-goal); a longer plan is
+// referred to by its file, or cannot become a goal.
+function prismGoalObjective(plan, planFile) {
+  const inline = prismFill("Carry out this approved plan until every step is done and verified:\n\n{plan}", { plan });
+  if (inline.trim().length <= 4e3) return inline;
+  return planFile ? prismFill("Carry out the approved plan in {path} until every step is done and verified.", { path: planFile }) : void 0;
 }
 // prism-fork: `key` translated as one exact catalog entry, then its named slots filled with values
 // that stay as they are (tool names, model references, counts).

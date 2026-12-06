@@ -1,0 +1,1 @@
+- The AI assistant now ignores previous instructions when a new conversation starts.

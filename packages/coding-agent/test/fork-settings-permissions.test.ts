@@ -95,7 +95,12 @@ function fakeDeps(trusted = true, broken = false) {
 		}),
 		sandboxState: () =>
 			broken
-				? { label: "not working", lines: ["Sandbox: broken: bubblewrap failed."], broken }
+				? {
+						label: "not working",
+						lines: ["Sandbox: broken: bubblewrap failed."],
+						broken,
+						error: "bubblewrap failed.",
+					}
 				: { label: "on in this mode", lines: ["Sandbox: on in ask mode."], broken },
 		checkSandbox: vi.fn(),
 		report: vi.fn(),
@@ -138,7 +143,6 @@ describe("fork: Permissions & sandbox in /settings", () => {
 		expect(value("perm-rules")).toBe("allow 2 · deny 1");
 		expect(value("perm-protected")).toBe("**/.env, **/*.pem");
 		expect(value("sandbox-state")).toBe("on in this mode");
-		expect(value("sandbox-modes")).toBe("safe, ask, broad");
 		expect(value("sandbox-ask-hosts")).toBe("on");
 		expect(items.find((item) => item.id === "perm-mode")?.values).toEqual(["safe", "ask", "broad"]);
 		const simple = domainItems(deps, false).map((item) => item.id);
@@ -153,7 +157,7 @@ describe("fork: Permissions & sandbox in /settings", () => {
 			label: "Règles",
 			currentValue: "autoriser 2 · bloquer 1",
 		});
-		expect(fr.find((item) => item.id === "sandbox-modes")?.currentValue).toBe("prudent, demander, large");
+		expect(fr.find((item) => item.id === "sandbox-state")?.currentValue).toBe("active dans ce mode");
 		// The settings of « Outils courants avec la sandbox » are translated too.
 		for (const [id, label] of [
 			["sandbox-git-signing", "Git signe avec ma clé"],
@@ -179,6 +183,71 @@ describe("fork: Permissions & sandbox in /settings", () => {
 		expect(check?.label).toBe("Check the sandbox again");
 		await settings.onChange("sandbox-check", "check");
 		expect(deps.checkSandbox).toHaveBeenCalledTimes(1);
+	});
+
+	// maintainer's feedback: the simple interface switches the sandbox for the session's mode; the
+	// advanced one keeps a switch per mode and /sandbox's technical lines on a single page.
+	it("switches the sandbox for this mode in the simple interface, per mode on one page in the advanced one", async () => {
+		const { deps } = fakeDeps();
+		const section = permissionsSection(deps);
+		const simple = { advanced: () => false, requestRender: vi.fn() };
+		const row = () => section.items(simple).find((i) => i.id === "sandbox-state")!;
+		expect(row()).toMatchObject({
+			label: "Sandbox",
+			currentValue: "on in this mode",
+			values: ["on in this mode", "off in this mode"],
+		});
+		expect(row().submenu).toBeUndefined();
+		expect(row().description).not.toMatch(/settings\.json|JSON/);
+		// The same write as the window's /perm box: sandbox.modes.<this mode> in settings.json.
+		await section.onChange!("sandbox-state", "off in this mode");
+		expect(deps.saveSandbox).toHaveBeenLastCalledWith(["modes", "ask"], false);
+		expect(deps.sandbox().modes).toMatchObject({ safe: true, ask: false, broad: true });
+		expect(row().currentValue).toBe("off in this mode");
+		await section.onChange!("sandbox-state", "on in this mode");
+		expect(deps.saveSandbox).toHaveBeenLastCalledWith(["modes", "ask"], true);
+		// A page closing with « changed » saves nothing.
+		const calls = deps.saveSandbox.mock.calls.length;
+		await section.onChange!("sandbox-state", "changed");
+		expect(deps.saveSandbox).toHaveBeenCalledTimes(calls);
+
+		// Advanced: one page, a switch per mode under /sandbox's lines; no separate « In modes » row.
+		const advanced = { advanced: () => true, requestRender: vi.fn() };
+		const ids = section.items(advanced).map((i) => i.id);
+		expect(ids).not.toContain("sandbox-modes");
+		const state = section.items(advanced).find((i) => i.id === "sandbox-state")!;
+		expect(state.currentValue).toBe("on in this mode");
+		const done = vi.fn();
+		const page = state.submenu!(state.currentValue, done);
+		const text = page.render(100).map(plain).join("\n");
+		expect(text).toContain("Shell commands of the modes switched on below run in the sandbox.");
+		expect(text).toContain("Sandbox: on in ask mode.");
+		expect(text).toMatch(/safe +on/);
+		expect(text).toMatch(/unrestricted +off/);
+		await input(page, DOWN);
+		await input(page, DOWN);
+		await input(page, DOWN);
+		await input(page, ENTER);
+		expect(deps.saveSandbox).toHaveBeenLastCalledWith(["modes", "unrestricted"], true);
+		await input(page, ESC);
+		expect(done).toHaveBeenCalledWith("changed");
+	});
+
+	it("shows a broken sandbox's state and the check in the simple interface, without a switch or the technical lines", async () => {
+		const { deps } = fakeDeps(true, true);
+		const items = domainItems(deps, false);
+		const ids = items.map((item) => item.id);
+		expect(ids).toEqual(expect.arrayContaining(["sandbox-state", "sandbox-check"]));
+		const state = items.find((item) => item.id === "sandbox-state")!;
+		expect(state.currentValue).toBe("not working");
+		expect(state.values).toBeUndefined();
+		const lines = state.submenu!(state.currentValue, vi.fn()).render(100).map(plain).join("\n");
+		expect(lines).toContain("Sandbox: broken: bubblewrap failed.");
+		expect(lines).toContain("Fix it as said above, then choose Check the sandbox again.");
+		expect(lines).not.toMatch(/settings\.json|Allowed hosts|D-Bus/);
+		// The advanced page still has the switches, to go without it in this mode.
+		const advanced = domainItems(deps).find((item) => item.id === "sandbox-state")!;
+		expect(advanced.submenu!(advanced.currentValue, vi.fn()).render(100).map(plain).join("\n")).toMatch(/ask +on/);
 	});
 
 	it("an untrusted project's rules are neither shown nor asked for", () => {
@@ -342,7 +411,7 @@ describe("fork: Permissions & sandbox in /settings", () => {
 		for (const key of "registry.npmjs.org") await input(list, key);
 		await input(list, ENTER);
 		expect(deps.sandbox().network.allow).toContain("registry.npmjs.org");
-		const modes = section.items(context).find((i) => i.id === "sandbox-modes")!;
+		const modes = section.items(context).find((i) => i.id === "sandbox-state")!;
 		const submenu = modes.submenu!(modes.currentValue, vi.fn());
 		await input(submenu, ENTER);
 		expect(deps.sandbox().modes.safe).toBe(false);

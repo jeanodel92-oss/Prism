@@ -55,12 +55,14 @@ import {
 	resetApiProviders,
 	streamSimple,
 } from "@earendil-works/pi-ai/compat";
+import { compactToolInstructionsEnabled, createCompactToolInstructions } from "../fork/compact-tools.ts"; // fork (short tool instructions)
 // fork: the sandbox for shell commands.
 import { fill, t } from "../fork/i18n/index.ts"; // fork: shown errors only
 // fork: each model keeps the thinking level last used with it.
 import { rememberModelThinking } from "../fork/model-thinking-memory.ts";
 import { createSandboxableBashOperations, sessionSandbox } from "../fork/sandbox/runtime.ts";
 // fork: the secrets of the environment stay out of the model's commands.
+import { savedModelsAccess } from "../fork/saved-models.ts"; // fork
 import { knownSecrets, withoutSecrets } from "../fork/secrets/env.ts";
 import { maskValue } from "../fork/secrets/mask.ts";
 import { getTerminalTheme, getThemeByName, resolveThemeSetting, theme } from "../modes/interactive/theme/theme.ts";
@@ -515,6 +517,13 @@ export class AgentSession {
 		this._installAgentBoundaryHooks();
 		this._installHiddenDeclarationsProjection();
 		this._installAgentForcedPromptProjection();
+		// fork: tool rules in the tool declarations, long ones shorter (setting).
+		const beforeCompactTools = this.agent.transformContext;
+		const compactTools = createCompactToolInstructions();
+		this.agent.transformContext = async (messages, signal) => {
+			const transformed = beforeCompactTools ? await beforeCompactTools(messages, signal) : messages;
+			return compactToolInstructionsEnabled() ? compactTools(transformed, this._toolPromptGuidelines) : transformed;
+		};
 
 		this._buildRuntime({
 			activeToolNames: this._initialActiveToolNames,
@@ -3511,6 +3520,13 @@ export class AgentSession {
 				addToScope: (models) => {
 					for (const model of models) this._addPersistedDefaultToNonEmptyScope(model);
 				},
+				// fork: the saved model list follows removed models (saved-models.ts).
+				savedModels: savedModelsAccess({
+					settings: this.settingsManager,
+					scopedModels: () => this._scopedModels,
+					setScopedModels: (models) => this.setScopedModels(models),
+					available: () => this._modelRuntime.getAvailableSnapshot(),
+				}),
 				isIdle: () => this.isIdle,
 				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
 				getSignal: () => this.agent.signal,

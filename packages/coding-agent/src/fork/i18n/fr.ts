@@ -46,6 +46,11 @@ export const FR: Record<string, string> = {
 	"Bidirectional control": "Contrôle du sens d’écriture",
 	"Role-like line": "Ligne imitant un rôle",
 	"Encoded instruction": "Instruction encodée",
+	// fork: the kinds of the multilingual detector.
+	"Concealment from the user": "Dissimulation à l’utilisateur",
+	"Addressed to the AI": "Adressé à l’IA",
+	"Exfiltration request": "Demande d’exfiltration",
+	"Safety bypass request": "Demande de lever une protection",
 	// the /llama manager.
 	"load/unload/download": "charger/décharger/télécharger",
 	stop: "arrêter",
@@ -382,7 +387,24 @@ export const FR: Record<string, string> = {
 	"No checkpoints in this session.": "Aucun point de restauration dans cette session.",
 	"Rewind to before which turn?": "Revenir avant quel tour ?",
 	"Not restored (no checkpoint):": "Non restaurés (sans copie) :",
-	"Changes made by bash commands are not tracked.": "Les changements faits par les commandes bash ne sont pas suivis.",
+	// fork
+	"Files changed by commands are not tracked (setting off).":
+		"Les fichiers modifiés par des commandes ne sont pas suivis (réglage désactivé).",
+	"Outside a Git repository, files changed by commands are listed in /files but not restored.":
+		"Hors d’un dépôt Git, les fichiers modifiés par des commandes sont listés dans /files mais pas restaurés.",
+	"Files changed by commands are restored too, except those Git ignores.":
+		"Les fichiers modifiés par des commandes sont restaurés aussi, sauf ceux que Git ignore.",
+	"Outside a Git repository, /files lists the files commands change, but /undo cannot restore them.":
+		"Hors d’un dépôt Git, /files liste les fichiers que les commandes modifient, mais /undo ne peut pas les restaurer.",
+	"changed by a command outside a Git repository": "modifié par une commande hors d’un dépôt Git",
+	"its content before the command could not be read": "son contenu d’avant la commande n’a pas pu être lu",
+	"/undo cannot restore these files changed by the command:":
+		"/undo ne pourra pas restaurer ces fichiers modifiés par la commande :",
+	"Track files changed by commands": "Suivre les fichiers modifiés par les commandes",
+	"Snapshots the project around each command the model runs, so /files lists the files it created, changed or deleted and /undo restores them. Inside a Git repository only; files Git ignores (build outputs, node_modules) are not tracked. Outside Git, the files are listed but cannot be restored.":
+		"Prend un instantané du projet autour de chaque commande que lance le modèle : /files liste les fichiers qu’elle a créés, modifiés ou supprimés et /undo les restaure. Dans un dépôt Git seulement ; les fichiers que Git ignore (résultats de build, node_modules) ne sont pas suivis. Hors de Git, les fichiers sont listés mais ne peuvent pas être restaurés.",
+	"deleted by a command": "supprimé par une commande",
+	"(no /undo)": "(sans /undo)",
 	"The file browser needs the interactive terminal.": "L’explorateur de fichiers demande le terminal interactif.",
 	"Project is not trusted — project language server settings are disabled.":
 		"Le projet n’est pas approuvé — ses réglages de serveurs de langage sont désactivés.",
@@ -1479,6 +1501,11 @@ export const FR: Record<string, string> = {
 	"Repeat penalty": "Pénalité de répétition",
 	"Other parameters": "Autres paramètres",
 	"Thinking budget": "Budget de réflexion",
+	"Thinking levels": "Niveaux de réflexion",
+	"Type the levels to offer, for example: off=none low high. A level left out is hidden.":
+		"Tapez les niveaux à proposer, par exemple : off=none low high. Un niveau absent est masqué.",
+	"Off is hidden for this model: type the value to send, for example off=none.":
+		"Off est masqué pour ce modèle : tapez la valeur à envoyer, par exemple off=none.",
 	"not set": "non réglé",
 	"Budget saved, but Prism does not know which request field this server reads it from, so it is not sent. Set compat.thinkingTokenBudgetField in models.json.":
 		"Budget enregistré, mais Prism ne sait pas dans quel champ de requête ce serveur le lit : il n'est donc pas envoyé. Réglez compat.thinkingTokenBudgetField dans models.json.",
@@ -2331,6 +2358,41 @@ export const FR: Record<string, string> = {
 		"{0} retiré ; c'était le dernier modèle du serveur, {1} est retiré aussi.",
 	"This conversation keeps it until you choose another model.":
 		"Cette conversation le garde jusqu'à ce que vous choisissiez un autre modèle.",
+	// fork: saved-models.ts, settings-provider-page.ts,
+	// server-model-refresh.ts.
+	"{0} is no longer on the server: {1} replaces it as the default model and in this conversation.":
+		"{0} n’est plus sur le serveur : {1} le remplace comme modèle par défaut et dans cette conversation.",
+	"{0} is no longer on the server: {1} replaces it as the default model.":
+		"{0} n’est plus sur le serveur : {1} le remplace comme modèle par défaut.",
+	"{0} is no longer on the server: {1} replaces it in this conversation.":
+		"{0} n’est plus sur le serveur : {1} le remplace dans cette conversation.",
+	"{0} is no longer on the server. Which model replaces it, as the default and in this conversation?":
+		"{0} n’est plus sur le serveur. Quel modèle le remplace, par défaut et dans cette conversation ?",
+	"{0} is no longer on the server. Which model replaces it as the default?":
+		"{0} n’est plus sur le serveur. Quel modèle le remplace comme modèle par défaut ?",
+	"{0} is no longer on the server. Which model replaces it in this conversation?":
+		"{0} n’est plus sur le serveur. Quel modèle le remplace dans cette conversation ?",
+	"Remove entries from your model list?": "Retirer des entrées de votre liste de modèles ?",
+	"These entries of your model list (/scoped-models) match no available model: {0}. Remove them? Keep them if a server is only switched off.":
+		"Ces entrées de votre liste de modèles (/scoped-models) ne correspondent à aucun modèle disponible : {0}. Les retirer ? Gardez-les si un serveur est seulement éteint.",
+	"Removed from your model list: {0}.": "Retirés de votre liste de modèles : {0}.",
+	"The server {0} does not know {1}: Prism reads its model list again.":
+		"Le serveur {0} ne connaît pas {1} : Prism relit sa liste de modèles.",
+	"Log out of {0}": "Se déconnecter de {0}",
+	"Log out": "Se déconnecter",
+	"Enter again logs out, Esc keeps you signed in": "Entrée à nouveau vous déconnecte, Échap vous garde connecté",
+	"A server added with /login: Prism lists the {0} model(s) it read from it. What applies to all of them is here; each model's page has its own settings.":
+		"Un serveur ajouté avec /login : Prism liste les {0} modèle(s) qu’il y a lus. Ce qui vaut pour tous est ici ; la page de chaque modèle a ses propres réglages.",
+	"Signed in with /login. Its models come from Prism's catalog; each model's page has its own settings.":
+		"Connecté avec /login. Ses modèles viennent du catalogue de Prism ; la page de chaque modèle a ses propres réglages.",
+	"Enter makes the chosen model replace it; Esc leaves it (choose another with /model).":
+		"Entrée le remplace par le modèle choisi ; Échap le laisse (choisissez-en un autre avec /model).",
+	"Choose another with /model.": "Choisissez-en un autre avec /model.",
+	"Enter opens the server's page: update its model list or remove it.":
+		"Entrée ouvre la page du serveur : mettre à jour sa liste de modèles ou le retirer.",
+	"Enter opens the provider's page: log out of it.": "Entrée ouvre la page du fournisseur : s’en déconnecter.",
+	"server · {0} model(s)": "serveur · {0} modèle(s)",
+	"signed in · {0} model(s)": "connecté · {0} modèle(s)",
 	// fork: the removed model was the default (settings-model-page.ts), and the start's notice
 	// (default-model-fallback.ts).
 	"It was the default model for new conversations.": "C'était le modèle par défaut des nouvelles conversations.",
@@ -2355,6 +2417,36 @@ export const FR: Record<string, string> = {
 		"Garde les images qu'un outil renvoie (une capture d'écran) dans le résultat de l'outil, au lieu d'un message à part que le modèle peut prendre pour un message de vous. Recommandé pour la famille Qwen. Le serveur doit l'accepter : llama.cpp oui, OpenAI non.",
 	"Whether the model can think before it answers. Off, Prism refuses a thinking level for it.":
 		"Si le modèle peut réfléchir avant de répondre. Désactivé, Prism refuse un niveau de réflexion pour lui.",
+	"The thinking levels Prism offers for this model and the value each one sends. Enter opens one row per level.":
+		"Les niveaux de réflexion que Prism propose pour ce modèle et la valeur envoyée pour chacun. Entrée ouvre une ligne par niveau.",
+	// fork: one row per thinking level (settings-thinking-levels-page.ts).
+	"Each level of the thinking menu: offered or hidden, and the value Prism sends for it.":
+		"Chaque niveau du menu de réflexion : proposé ou masqué, et la valeur que Prism envoie pour lui.",
+	"Reasoning is off for this model: only off is offered.":
+		"Le raisonnement est désactivé pour ce modèle : seul « désactivé » est proposé.",
+	offered: "proposé",
+	"not offered": "masqué",
+	"Prism's default": "par défaut de Prism",
+	restore: "rétablir",
+	"in use": "en place",
+	"Whether the thinking menu offers this level, and what Prism sends to the server for it.":
+		"Si le menu de réflexion propose ce niveau, et ce que Prism envoie au serveur pour lui.",
+	"Off stays hidden: set the value Prism sends for it, for example none.":
+		"« Désactivé » reste masqué : indiquez la valeur que Prism envoie pour lui, par exemple none.",
+	"Keep at least one level offered.": "Gardez au moins un niveau proposé.",
+	Offered: "Proposé",
+	"No: the thinking menu no longer shows this level.": "Non : le menu de réflexion ne montre plus ce niveau.",
+	"Value sent": "Valeur envoyée",
+	"What Prism sends to the server for this level.": "Ce que Prism envoie au serveur pour ce niveau.",
+	"What Prism sends to the server for this level, for example none or high. Empty: back to the detected value.":
+		"Ce que Prism envoie au serveur pour ce niveau, par exemple none ou high. Vide : retour à la valeur détectée.",
+	"Letters, digits, dots, colons and dashes only.": "Lettres, chiffres, points, deux-points et tirets seulement.",
+	"Enter: offer or hide this level, or change the value it sends.":
+		"Entrée : proposer ou masquer ce niveau, ou changer la valeur envoyée.",
+	"Original levels": "Niveaux d’origine",
+	"List a file's symbols": "Liste des symboles d’un fichier",
+	"Removes your changes to the levels: back to those detection found, or the provider's.":
+		"Retire vos modifications des niveaux : retour à ceux de la détection, ou du fournisseur.",
 	"Tokens the model may spend thinking, at every level, when the server reads a budget.":
 		"Tokens que le modèle peut dépenser à réfléchir, à chaque niveau, quand le serveur lit un budget.",
 	"Whether Prism gives this model its tools. Off for a model that cannot call them.":
@@ -2401,15 +2493,23 @@ export const FR: Record<string, string> = {
 	"on in this mode": "active dans ce mode",
 	"off in this mode": "inactive dans ce mode",
 	"not working": "ne fonctionne pas",
+	// fork: the switch for this mode and the advanced page.
+	"On: this mode's shell commands run in the sandbox, where they write only to the project and caches, see no keys or credentials, and reach only the sites you allow. Each permission mode keeps its own choice (also /sandbox).":
+		"Active : les commandes shell de ce mode tournent dans la sandbox, où elles n'écrivent que dans le projet et les caches, ne voient ni clés ni identifiants, et ne joignent que les sites que vous autorisez. Chaque mode de permission garde son propre choix (aussi /sandbox).",
+	"Shell commands of the modes switched on below run in the sandbox.":
+		"Les commandes shell des modes activés ci-dessous tournent dans la sandbox.",
+	"Fix it as said above, then choose Check the sandbox again.":
+		"Corrigez le problème comme indiqué ci-dessus, puis choisissez Revérifier la sandbox.",
 	// fork: /settings > Permissions & sandbox, variables hidden from commands (secrets/extension.ts).
 	"Variables hidden from commands": "Variables cachées aux commandes",
-	"Variables that look like keys, tokens or passwords, and identity agents such as SSH_AUTH_SOCK, are removed from the agent's commands; their values are never shown. You can pass one to a given command, as GITHUB_TOKEN bash(gh *).":
-		"Les variables qui ressemblent à des clés, jetons ou mots de passe, et les agents d'identification comme SSH_AUTH_SOCK, sont retirés des commandes de l'agent ; leurs valeurs ne sont jamais affichées. Vous pouvez en passer une à une commande précise, comme GITHUB_TOKEN bash(gh *).",
-	"Hidden from the agent's commands (bash, background). Add a variable and the command it is passed to; Enter on a rule removes it.":
-		"Cachées aux commandes de l'agent (bash, tâches de fond). Ajoutez une variable et la commande à qui la passer ; Entrée sur une règle la retire.",
-	"A variable and a rule, such as GITHUB_TOKEN bash(gh *)": "Une variable et une règle, comme GITHUB_TOKEN bash(gh *)",
-	"Type a variable, then a rule: GITHUB_TOKEN bash(gh *).":
-		"Tapez une variable, puis une règle : GITHUB_TOKEN bash(gh *).",
+	"Variables that look like keys, tokens or passwords, and identity agents such as SSH_AUTH_SOCK, are removed from the agent's commands; their values are never shown. You can pass one to a given command, as GITHUB_TOKEN bash(gh *), or to every command, as SSH_AUTH_SOCK bash.":
+		"Les variables qui ressemblent à des clés, jetons ou mots de passe, et les agents d'identification comme SSH_AUTH_SOCK, sont retirés des commandes de l'agent ; leurs valeurs ne sont jamais affichées. Vous pouvez en passer une à une commande précise, comme GITHUB_TOKEN bash(gh *), ou à toutes les commandes, comme SSH_AUTH_SOCK bash.",
+	"Hidden from the agent's commands (bash, background). Add a variable and the commands it is passed to. A rule with a pattern, such as bash(gh *), covers only a simple command, without ;, &, |, <, > or $(…); bash alone covers every command. Enter on a rule removes it.":
+		"Cachées aux commandes de l'agent (bash, tâches de fond). Ajoutez une variable et les commandes à qui la passer. Une règle avec un motif, comme bash(gh *), ne vaut que pour une commande simple, sans ;, &, |, <, > ni $(…) ; bash seul vaut pour toutes les commandes. Entrée sur une règle la retire.",
+	"A variable and a rule, such as GITHUB_TOKEN bash(gh *) or SSH_AUTH_SOCK bash":
+		"Une variable et une règle, comme GITHUB_TOKEN bash(gh *) ou SSH_AUTH_SOCK bash",
+	"Type a variable, then a rule: GITHUB_TOKEN bash(gh *) or SSH_AUTH_SOCK bash.":
+		"Tapez une variable, puis une règle : GITHUB_TOKEN bash(gh *) ou SSH_AUTH_SOCK bash.",
 	passed: "passée",
 	"hidden · its name": "cachée · son nom",
 	"hidden · identity agent": "cachée · agent d'identification",
@@ -2743,6 +2843,10 @@ export const FR: Record<string, string> = {
 		"Rechercher dans les sessions passées (utilisation : /sessions [all] <keywords>)",
 	"Usage: /sessions [all] <keywords>": "Utilisation : /sessions [all] <keywords>",
 	"Search past sessions": "Chercher dans les sessions passées",
+	// fork
+	"Edit code by symbol": "Modifier le code par symbole",
+	"Lets the model list a file's functions and classes and replace or add one by name (outline, edit_symbol and insert_symbol tools), without copying the old text.":
+		"Permet au modèle de lister les fonctions et classes d’un fichier et d’en remplacer ou d’en ajouter une par son nom (outils outline, edit_symbol et insert_symbol), sans recopier l’ancien texte.",
 	keywords: "mots-clés",
 	"Open a session": "Ouvrir une session",
 	"{0} match(es) across {1} session(s)": "{0} résultat(s) dans {1} session(s)",
@@ -2828,6 +2932,10 @@ export const FR: Record<string, string> = {
 	"Summarize with custom prompt": "Résumer avec des consignes personnalisées",
 	"Custom summarization instructions": "Consignes personnalisées du résumé",
 	"Thinking level": "Niveau de réflexion",
+	// fork
+	"Short tool instructions": "Consignes d'outils courtes",
+	"Sends each tool's rules with the tool and shorter tool descriptions: the first request is about a fifth smaller. Turn it off to send the full wording.":
+		"Envoie les règles de chaque outil avec l'outil, et des descriptions d'outils plus courtes : la première requête est environ un cinquième plus petite. Désactivez-le pour envoyer la version complète.",
 	"Level of detail, language and where Prism opens": "Niveau de détail, langue et ouverture de Prism",
 	"Safe mode: extensions, skills, prompt templates, themes and context files are not loaded. Restart without --safe to load them.":
 		"Mode de secours : extensions, skills, modèles de prompt, thèmes et fichiers de contexte ne sont pas chargés. Redémarrez sans --safe pour les charger.",
@@ -3363,7 +3471,8 @@ export const FR: Record<string, string> = {
 	"1 run": "1 passage",
 	// Plan's widget/status and the labels added by pi-tui-kit.
 	"Plan mode: planning": "Mode Plan : planification",
-	"Finish with plan_mode_complete when decision-ready.": "Terminez avec plan_mode_complete quand tout est décidé.",
+	"The model explores and asks its questions without changing anything, then proposes a plan.":
+		"Le modèle explore et pose ses questions sans rien modifier, puis vous propose un plan.",
 	"Proposed plan ready": "Plan proposé prêt",
 	"Use /plan to implement, save, revise, or exit Plan mode.":
 		"Utilisez /plan pour implémenter, garder, réviser ou quitter le mode Plan.",
@@ -3416,6 +3525,11 @@ export const FR: Record<string, string> = {
 	"Pending registration: {tools}.": "En attente d'enregistrement : {tools}.",
 	"Plan policy allows: {tools}. Model-visible tools stay unchanged.":
 		"Le mode Plan autorise : {tools}. Les outils visibles du modèle ne changent pas.",
+	// fork
+	"Plan policy allows: {tools}. The model also gets Plan mode's own tools; its other tools stay as they are.":
+		"Le mode Plan autorise : {tools}. Le modèle reçoit en plus les outils du mode Plan ; ses autres outils ne changent pas.",
+	"Changes apply when a later Plan workflow starts; the model also gets Plan mode's own tools, its other tools stay as they are.":
+		"Les changements s'appliquent au prochain lancement du mode Plan ; le modèle reçoit en plus les outils du mode Plan, ses autres outils ne changent pas.",
 	"Enter or manage Codex-like Plan mode": "Entrer dans le mode Plan (façon Codex) ou le gérer",
 	"configured model": "modèle configuré",
 	"settings path is not a regular file": "le chemin des réglages n'est pas un fichier ordinaire",
@@ -3437,6 +3551,56 @@ export const FR: Record<string, string> = {
 	"Unable to implement saved plan: no model is selected.":
 		"Impossible d'implémenter le plan gardé : aucun modèle n'est choisi.",
 	"Plan mode disabled. Proposed plan discarded.": "Mode Plan coupé. Plan proposé abandonné.",
+	// fork
+	"Plan mode and Goal mode do not run together: clear the goal first (/goal clear).":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble : effacez d'abord l'objectif (/goal clear).",
+	"Plan mode and Goal mode do not run together: leave Plan mode first (/plan exit).":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble : quittez d'abord le mode Plan (/plan exit).",
+	"Leave Goal mode?": "Quitter le mode Objectif ?",
+	"Plan mode is on: wait for the current turn to end, then start the goal again.":
+		"Le mode Plan est actif : attendez la fin du tour en cours, puis relancez l'objectif.",
+	"Leave Plan mode?": "Quitter le mode Plan ?",
+	"Plan mode and Goal mode do not run together.\n\nLeave Plan mode and continue with the goal? The proposed plan is discarded: to keep it, choose « Save for later » in /plan first.":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble.\n\nQuitter le mode Plan et continuer avec l'objectif ? Le plan proposé est abandonné : pour le garder, choisissez d'abord « Garder pour plus tard » dans /plan.",
+	"Plan mode and Goal mode do not run together.\n\nLeave Plan mode and continue with the goal?":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble.\n\nQuitter le mode Plan et continuer avec l'objectif ?",
+	"Tick what goes with the plan, then choose what to do.":
+		"Cochez ce qui accompagne le plan, puis choisissez quoi faire.",
+	"Initialise the project first (/init)": "Initialiser le projet d'abord (/init)",
+	"Before implementing, the model writes AGENTS.md and the project/ documents from this plan.":
+		"Avant d'implémenter, le modèle écrit AGENTS.md et les documents de project/ à partir de ce plan.",
+	"Before implementing, the model adds to AGENTS.md and writes the project/ documents from this plan.":
+		"Avant d'implémenter, le modèle complète AGENTS.md et écrit les documents de project/ à partir de ce plan.",
+	"Carry it out as a goal": "Le réaliser comme objectif",
+	"Goal mode: the model keeps working until the plan is done and verified.":
+		"Mode Objectif : le modèle continue jusqu'à ce que le plan soit fait et vérifié.",
+	"Goal mode: the model keeps working until the plan is done and verified. The plan is too long for a goal: the goal refers to its file, saved too.":
+		"Mode Objectif : le modèle continue jusqu'à ce que le plan soit fait et vérifié. Le plan est trop long pour un objectif : l'objectif renvoie à son fichier, enregistré aussi.",
+	"Also save the plan to a file": "Enregistrer aussi le plan dans un fichier",
+	"Writes {path}; an existing file is never replaced.": "Écrit {path} ; un fichier existant n'est jamais remplacé.",
+	"Untick /init and the goal to choose this.": "Décochez /init et l'objectif pour choisir ceci.",
+	"Runs /init, then starts a goal from the plan.": "Lance /init, puis un objectif à partir du plan.",
+	"Runs /init, then implements in this session.": "Lance /init, puis implémente dans cette session.",
+	"Starts a goal from the plan in this session.": "Lance un objectif à partir du plan, dans cette session.",
+	"Revise the plan": "Réviser le plan",
+	"Stay in Plan mode and tell the model what to change.": "Rester en mode Plan et dire au modèle quoi changer.",
+	"Leave Plan mode and keep the plan to implement later with /plan.":
+		"Quitter le mode Plan et garder le plan pour l'implémenter plus tard avec /plan.",
+	"Leave Plan mode": "Quitter le mode Plan",
+	"The proposed plan is discarded; its file stays.": "Le plan proposé est abandonné ; son fichier reste.",
+	"The proposed plan is discarded.": "Le plan proposé est abandonné.",
+	"The implementation did not start: /init did not finish. The plan is saved: open /plan to implement it.":
+		"L'implémentation n'a pas démarré : /init n'a pas abouti. Le plan est gardé : ouvrez /plan pour l'implémenter.",
+	"/init could not start. The plan is saved: open /plan to implement it.":
+		"/init n'a pas pu démarrer. Le plan est gardé : ouvrez /plan pour l'implémenter.",
+	"/init runs first: the implementation starts once the project is set up.":
+		"/init passe d'abord : l'implémentation démarre une fois le projet initialisé.",
+	"The goal did not start. The plan is saved: open /plan to implement it.":
+		"L'objectif n'a pas démarré. Le plan est gardé : ouvrez /plan pour l'implémenter.",
+	"Carry out this approved plan until every step is done and verified:\n\n{plan}":
+		"Mener à bien ce plan approuvé, jusqu'à ce que chaque étape soit faite et vérifiée :\n\n{plan}",
+	"Carry out the approved plan in {path} until every step is done and verified.":
+		"Mener à bien le plan approuvé de {path}, jusqu'à ce que chaque étape soit faite et vérifiée.",
 	"Saved plan cleared.": "Plan gardé effacé.",
 	"Plan mode is already active.": "Le mode Plan est déjà actif.",
 	"Plan mode enabled. I will explore and plan, but not modify files.":
@@ -3608,8 +3772,8 @@ export const FR: Record<string, string> = {
 	"Modes with the sandbox": "Modes avec la sandbox",
 	"Shell commands are blocked until it works; nothing runs outside it.":
 		"Les commandes shell sont bloquées tant qu’elle ne fonctionne pas ; rien ne s’exécute en dehors.",
-	"Fix it as said above, then choose Check the sandbox again in /settings › Permissions & sandbox, or turn it off for this mode under In modes.":
-		"Corrigez le problème comme indiqué ci-dessus, puis choisissez Vérifier la sandbox à nouveau dans /settings › Permissions et sandbox, ou désactivez-la pour ce mode sous Dans les modes.",
+	"Fix it as said above, then choose Check the sandbox again in /settings › Permissions & sandbox, or turn it off for this mode under Sandbox.":
+		"Corrigez le problème comme indiqué ci-dessus, puis choisissez Revérifier la sandbox dans /settings › Permissions et sandbox, ou désactivez-la pour ce mode sous Sandbox.",
 	Writable: "Accessible en écriture",
 	"Read-only inside them": "En lecture seule à l’intérieur",
 	"Git in a private copy": "Git dans une copie privée",
@@ -3645,8 +3809,8 @@ export const FR: Record<string, string> = {
 		"Ouvrez Prism dans un dossier de projet (placez-vous d'abord dedans avec cd). Détails : /docs sandbox.",
 	"Shell commands stay blocked until it works; nothing runs outside it.":
 		"Les commandes shell restent bloquées tant qu’elle ne fonctionne pas ; rien ne s’exécute en dehors.",
-	"Once it is fixed, choose Check the sandbox again in /sandbox. To go without it in this mode, turn it off there, under In modes.":
-		"Une fois le problème corrigé, choisissez Vérifier la sandbox à nouveau dans /sandbox. Pour vous en passer dans ce mode, désactivez-la sous Dans les modes.",
+	"Once it is fixed, choose Check the sandbox again in /sandbox. To go without it in this mode, turn it off there.":
+		"Une fois le problème corrigé, choisissez Revérifier la sandbox dans /sandbox. Pour vous en passer dans ce mode, désactivez-la là.",
 	"Start Plan mode without sending a prompt": "Lancer le mode Plan sans envoyer de message",
 	"Show the ready, saved, or active plan": "Afficher le plan prêt, gardé ou actif",
 	"Request a completed plan": "Demander un plan terminé",
@@ -4194,6 +4358,10 @@ export const FR_PATTERNS: Record<string, string> = {
 	"Cleared {0} task(s).": "{0} tâche(s) effacée(s).",
 	"{0}: the checkpoint could not be saved ({1}), /undo cannot restore it.":
 		"{0} : la copie n'a pas pu être enregistrée ({1}), /undo ne pourra pas le restaurer.",
+	// fork
+	"Files changed by commands are no longer tracked in this session: a snapshot of the project took {0} ms.":
+		"Les fichiers modifiés par des commandes ne sont plus suivis dans cette session : un instantané du projet a pris {0} ms.",
+	"larger than {0} MB, or past the snapshot's limit": "plus de {0} Mo, ou au-delà de la limite de l’instantané",
 	"{0} is larger than {1} MB: no checkpoint, /undo cannot restore it.":
 		"{0} dépasse {1} Mo : pas de copie, /undo ne pourra pas le restaurer.",
 	"Undo turn {0}?": "Annuler le tour {0} ?",
@@ -4698,6 +4866,9 @@ export const FR_PATTERNS: Record<string, string> = {
 	"Unable to export plan: {0}": "Impossible d'exporter le plan : {0}",
 	"Plan exported to {0}. Plan mode disabled.": "Plan exporté vers {0}. Mode Plan coupé.",
 	"Plan exported to {0}.": "Plan exporté vers {0}.",
+	// fork
+	"Plan mode and Goal mode do not run together.\n\nGoal: {0}\n\nClear this goal and turn Plan mode on?":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble.\n\nObjectif : {0}\n\nEffacer cet objectif et activer le mode Plan ?",
 	"Invalid key identifier: {0}. Use Pi key identifiers like ctrl+alt+p.":
 		"Identifiant de touche invalide : {0}. Utilisez les noms de touches, comme ctrl+alt+p.",
 	"Could not save Plan mode settings; the previous value remains: {0}":
@@ -4928,4 +5099,15 @@ export const FR_PATTERNS: Record<string, string> = {
 	"labwc is not installed; install it with: {0}": "labwc n’est pas installé ; installez-le avec : {0}",
 	// fork (audit PB-22): what logoutProvider() returns, printed by `prism auth logout` (src/fork/auth-login-cli.ts).
 	"Logged out of {0}": "Déconnecté de {0}",
+	// fork: one row per thinking level (settings-thinking-levels-page.ts).
+	"offered · sends {0}": "proposé · envoie {0}",
+	"{0} stays hidden: set the value Prism sends for it.":
+		"{0} reste masqué : indiquez la valeur que Prism envoie pour lui.",
+	"Value sent for {0}": "Valeur envoyée pour {0}",
+	// fork: the symbol tools' action lines (prism/plain-action.ts).
+	"List the symbols of {0}": "Liste des symboles de {0}",
+	"Edit {0} in {1}": "Modification de {0} dans {1}",
+	"Add code next to {0} in {1}": "Ajout de code près de {0} dans {1}",
+	"Add code to {0}": "Ajout de code dans {0}",
+	"Thinking levels: {0}": "Niveaux de réflexion : {0}",
 };

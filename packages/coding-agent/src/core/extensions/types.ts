@@ -55,6 +55,7 @@ import type {
 	TUI,
 } from "@earendil-works/pi-tui";
 import type { Static, TSchema } from "typebox";
+import type { SavedModelsAccess } from "../../fork/saved-models.ts"; // fork
 import type { ToolPermissions } from "../../fork/tool-capabilities.ts";
 import type { Theme } from "../../modes/interactive/theme/theme.ts";
 import type { BashResult } from "../bash-executor.ts";
@@ -358,6 +359,8 @@ export interface ExtensionContext {
 	scopedModels: readonly ScopedModel[];
 	/** fork: adds models to a non-empty scope and to `enabledModels`, as a model made the default is. */
 	addToScope?(models: readonly Model<any>[]): void;
+	/** fork: the saved model list and default model, as the session's settings hold them. */
+	savedModels?: SavedModelsAccess;
 	/** Current thinking level, when provided by the session runtime. */
 	thinkingLevel?: ThinkingLevel;
 	/** Whether the agent is idle (not streaming) */
@@ -2190,6 +2193,8 @@ export interface ExtensionContextActions {
 	getScopedModels: () => readonly ScopedModel[];
 	/** fork: backs `ExtensionContext.addToScope()`. */
 	addToScope?: (models: readonly Model<any>[]) => void;
+	/** fork: backs `ExtensionContext.savedModels`. */
+	savedModels?: SavedModelsAccess;
 	isIdle: () => boolean;
 	isProjectTrusted: () => boolean;
 	getSignal: () => AbortSignal | undefined;

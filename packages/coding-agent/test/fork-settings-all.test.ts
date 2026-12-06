@@ -112,7 +112,7 @@ describe("fork: all the settings in /settings", () => {
 		const upstream = { id: "model-thinking", label: "Thinking level for each model", currentValue: "none" };
 		// the per-model levels and the cycle are advanced; the simple interface keeps the first two.
 		const simple = groupSettingsByDomain([upstream], vi.fn(), extras({ models: settings, onRunCommand }));
-		expect(ids(simple, "models")).toEqual(["default-model", "default-thinking"]);
+		expect(ids(simple, "models")).toEqual(["default-model", "default-thinking", "compact-tool-instructions"]);
 		const model = groupSettingsByDomain(
 			[upstream],
 			vi.fn(),
@@ -122,9 +122,10 @@ describe("fork: all the settings in /settings", () => {
 			"default-model",
 			"default-thinking",
 			"model-thinking",
+			"compact-tool-instructions",
 			"command:scoped-models",
 		]);
-		const [defaultModel, thinking, , cycle] = model
+		const [defaultModel, thinking, , , cycle] = model
 			.domains()
 			.find((d) => d.id === "models")!
 			.items();

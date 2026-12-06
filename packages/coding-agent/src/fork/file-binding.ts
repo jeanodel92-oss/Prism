@@ -36,6 +36,8 @@ export interface FileBinding {
 const bindings = new Map<string, FileBinding>();
 /** Calls a later extension blocked never take theirs: the oldest go. */
 const KEPT = 256;
+/** Bindings taken by their call and not opened yet: the call waits in the file's write queue. */
+const waiting = new Set<FileBinding>();
 
 /** The object `path` designates now, as a decision judges it. */
 export function judgedFile(path: string): FileBinding {
@@ -62,11 +64,15 @@ export function takeFileBinding(toolCallId: string | undefined, path: string): F
 	if (toolCallId === undefined) return undefined;
 	const binding = bindings.get(toolCallId);
 	bindings.delete(toolCallId);
-	return binding?.path === path ? binding : undefined;
+	if (binding?.path !== path) return undefined;
+	waiting.add(binding);
+	if (waiting.size > KEPT) waiting.delete(waiting.values().next().value as FileBinding);
+	return binding;
 }
 
 /** Opens the judged object, or fails: a link on its path, another file under its name, a new hard link. */
 export function openBound(binding: FileBinding, mode: AnchoredMode): AnchoredFile {
+	waiting.delete(binding);
 	const file = openAnchored(binding.physical, mode, mode === "write" ? 0o777 : false);
 	const refuse = (why: string): never => {
 		closeSync(file.fd);
@@ -110,6 +116,7 @@ export function withBoundFileQueue<T>(
 		try {
 			return await call();
 		} finally {
+			if (binding) waiting.delete(binding);
 			closeBound(binding);
 		}
 	});
@@ -117,16 +124,30 @@ export function withBoundFileQueue<T>(
 
 export const readBoundFile = readAnchored;
 
+/**
+ * fork: a call's own write that put a new file under the judged name (see
+ * publishAnchored) is not a swap. The other calls judged on the file it replaced (the calls of one message are all
+ * judged before any runs, then run in parallel and wait in the file's write queue) now open the file it put there;
+ * any other file under the name stays refused.
+ */
+function followOwnWrite(binding: FileBinding, written: FileIdentity): void {
+	const replaced = binding.identity;
+	if (!replaced || sameIdentity(replaced, written)) return;
+	for (const other of [...bindings.values(), ...waiting])
+		if (other.physical === binding.physical && other.identity && sameIdentity(other.identity, replaced))
+			other.identity = written;
+}
+
 /** fork: the edited content replaces the judged file whole when it can, see publishAnchored. */
 export function replaceBoundFile(binding: FileBinding, fd: number, content: string): void {
-	publishAnchored(fd, binding.physical, content);
+	followOwnWrite(binding, publishAnchored(fd, binding.physical, content));
 }
 
 export function writeBound(binding: FileBinding, content: string): void {
 	const { fd, created } = openBound(binding, "write");
 	try {
 		if (created) replaceAnchored(fd, content);
-		else publishAnchored(fd, binding.physical, content);
+		else followOwnWrite(binding, publishAnchored(fd, binding.physical, content));
 	} finally {
 		closeSync(fd);
 	}

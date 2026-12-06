@@ -7,6 +7,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { SettingItem } from "@earendil-works/pi-tui";
 import { theme } from "../modes/interactive/theme/theme.ts";
+import { compactToolInstructionsEnabled, setCompactToolInstructions } from "./compact-tools.ts";
 import { t } from "./i18n/index.ts";
 import { SETTING_DESCRIPTIONS } from "./settings-descriptions.ts";
 import { paged } from "./settings-pages.ts";
@@ -58,6 +59,13 @@ export function modelsItems(settings: ModelsSettings): SettingItem[] {
 			currentValue: settings.thinkingLevel,
 			values: [...settings.thinkingLevels],
 		},
+		{
+			id: "compact-tool-instructions",
+			label: "Short tool instructions",
+			description: SETTING_DESCRIPTIONS["compact-tool-instructions"],
+			currentValue: compactToolInstructionsEnabled() ? "on" : "off",
+			values: ["on", "off"],
+		},
 	];
 	const total = settings.models.length;
 	// Translated when drawn (fr.ts patterns), like every value the window shows.
@@ -83,6 +91,10 @@ export function changeModelsSetting(settings: ModelsSettings, id: string, value:
 	if (id === "default-model") {
 		const model = settings.models.find((candidate) => modelKey(candidate) === value);
 		if (model) settings.onDefaultModel(model);
+		return true;
+	}
+	if (id === "compact-tool-instructions") {
+		setCompactToolInstructions(value === "on");
 		return true;
 	}
 	if (id === "default-thinking") {

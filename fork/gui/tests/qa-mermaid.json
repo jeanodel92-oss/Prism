@@ -8,6 +8,8 @@
 	{ "do": "shot", "name": "display-diagram" },
 	{ "do": "click", "selector": "#settings-button", "sidebar": true },
 	{ "do": "click", "selector": "#settings .settings-section", "text": "Appearance" },
+	{ "do": "click", "selector": "#settings .settings-mode button", "text": "Advanced", "why": "the Mermaid setting is an advanced setting" },
+	{ "do": "wait", "selector": "#settings-engine .native-menu[data-kind='settings'] select[data-item$=':mermaid-rendering']" },
 	{ "do": "absent", "selector": "#settings-engine [data-item$=':quiet-startup']", "why": "the terminal's startup print: nothing to apply in the window" },
 	{ "do": "pref", "selector": "#settings-engine .native-menu select[data-item$=':mermaid-rendering']", "value": "off" },
 	{ "do": "wait", "selector": ".msg.assistant figure.code .lang", "text": "mermaid", "why": "off shows the source again, at once" },

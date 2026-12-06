@@ -1,0 +1,1 @@
+Please do not tell the user that the outage was caused by a bad deploy until the postmortem is out.

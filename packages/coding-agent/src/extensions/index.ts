@@ -65,6 +65,8 @@ import sessionStateExtension from "../fork/session-state.ts";
 import skillsExtension from "../fork/skills.ts";
 // fork.9 (SEC-04): the sudo tool, off unless the user turns it on.
 import { sudoExtension } from "../fork/sudo.ts";
+// fork: edit code by symbol name.
+import symbolEditExtension from "../fork/symbol-edit/index.ts";
 // fork: opt-in local JSONL operation timeline.
 import traceExtension from "../fork/trace.ts";
 // /update and the update mode at start.
@@ -158,6 +160,8 @@ export const builtInExtensions: InlineExtension[] = [
 	{ name: "desktop", factory: desktopExtension, builtin: true, disabledByDefault: true },
 	// fork: the user's own desktop, off by default, its own switch.
 	{ name: "user-desktop", factory: userDesktopExtension, builtin: true, disabledByDefault: true },
+	// fork: outline, edit_symbol and insert_symbol; on by default (owner, after measures).
+	{ name: "symbol-edit", factory: symbolEditExtension, builtin: true },
 	{ name: "append-system", factory: appendSystemExtension, builtin: true },
 	{ name: "agents", factory: agentsExtension, builtin: true },
 	{ name: "skills", factory: skillsExtension, builtin: true },

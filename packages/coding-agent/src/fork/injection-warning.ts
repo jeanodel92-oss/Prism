@@ -77,7 +77,7 @@ export default function injectionWarning(pi: ExtensionAPI): void {
 			ctx.mode === "tui" ? ctx.ui.theme.fg("warning", t("WARNING")) : t("WARNING"),
 			title,
 			fill("Source: {0}", [event.toolName, ...sources].map((s) => visibleInjectionText(s)).join(" · ")),
-			...detected.findings.map((finding) => `${t(finding.kind)}: ${finding.excerpt}`),
+			...detected.findings.map((finding) => fill("{0}: {1}", t(finding.kind), finding.excerpt)),
 			t("The content was not changed."),
 		].join("\n");
 		if (!ctx.hasUI || (ctx.mode === "rpc" && !hasInteractiveClient(ctx))) {

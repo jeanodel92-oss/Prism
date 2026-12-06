@@ -30,6 +30,8 @@ Run `/model` to search available models. The picker shows models whose providers
 
 Run `/thinking` to select the thinking level for the current model. Press `Ctrl+S` there to save the startup level. Prism limits the choices to levels supported by the selected model.
 
+To change which levels a model offers, open its page in `/settings` › Models (or run `/model-settings`) and open **Thinking levels**: one row per level, each **Offered** or hidden, with the **Value sent** to the server for it (empty goes back to the detected value). **Original levels** removes your changes to the levels. Without the settings window (RPC), `/model-settings` takes them typed instead, each optionally with its value, for example `off=none low high`: a level left out is hidden, a level alone keeps its value. Your choice is saved as a correction in `models.json` (`modelOverrides`), so it outlives the server's next detection. **Remove my changes for this model** goes back to the detected levels.
+
 `Ctrl+P` cycles through available models. Use `/scoped-models` to control that cycle and save the selection, or configure model patterns through [Settings](settings.md#model-cycling).
 
 After `/login`, when a provider offers models older than six months before its newest one, or models it has deprecated, Prism lists that provider's models with the recent ones checked. The checked models are saved like a `/scoped-models` selection; escape keeps them all.
@@ -43,6 +45,8 @@ Prism integrates directly with the llama.cpp router. The router discovers GGUF f
 Follow [Local Models with llama.cpp](llama-cpp.md) for server startup, model layout, downloads, and connection troubleshooting.
 
 For Ollama, LM Studio, vLLM, SGLang, and other compatible servers, [configure a compatible endpoint](#configure-a-compatible-endpoint) in `models.json`.
+
+`/login` › compatible server adds such a server from its URL and reads what it says about each model. For vLLM, Prism takes the context size from the server's `max_model_len`, sends `reasoning_effort: "none"` when thinking is off, and offers only the thinking levels the model actually tells apart: it renders one short conversation per level through the server's `/tokenize` endpoint, which does not run the model, and compares the results. **Update the model list of the server** on the server's page in `/settings` › Models reads them again.
 
 ## Configure a compatible endpoint
 

@@ -6,8 +6,13 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { overrideCompactToolInstructions } from "../../../src/fork/compact-tools.ts";
 import type { ExtensionFactory } from "../../../src/index.ts";
 import { createHarness, type Harness } from "../harness.ts";
+
+// fork: these tests compare the request with the session's own system prompt; the short tool
+// instructions (on by default) reword it in the request.
+overrideCompactToolInstructions(false);
 
 /** Compaction supplied by an extension hook, as in the reported sessions. */
 const compactViaHook: ExtensionFactory = (pi) => {

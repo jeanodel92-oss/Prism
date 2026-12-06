@@ -152,7 +152,13 @@ const DOMAINS: Domain[] = [
 		id: "models",
 		label: "Models",
 		description: "The model used by default, the Ctrl+P cycle and each model's settings",
-		settings: ["default-model", "default-thinking", "model-thinking", "command:scoped-models"],
+		settings: [
+			"default-model",
+			"default-thinking",
+			"model-thinking",
+			"compact-tool-instructions",
+			"command:scoped-models",
+		],
 	},
 	{
 		id: "permissions",

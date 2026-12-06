@@ -489,6 +489,11 @@ export function getQuickJSWasmPath(): string {
 	return embeddedQuickJSWasmPath ?? createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm");
 }
 
+/** fork: the folder of the tree-sitter runtime (`tree-sitter.js`) and grammar wasm files. */
+export function getTreeSitterWasmDir(): string {
+	return dirname(createRequire(import.meta.url).resolve("@vscode/tree-sitter-wasm"));
+}
+
 /** Resolve the codemode worker entry for a release runtime. */
 export function resolveCodemodeWorkerSpecifier(
 	runtime: "bun-binary" | "bundled-node" | "unbundled",

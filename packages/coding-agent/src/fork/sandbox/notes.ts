@@ -228,7 +228,7 @@ export function describeSandbox(input: {
 		lines.push(
 			t("Shell commands are blocked until it works; nothing runs outside it."),
 			t(
-				"Fix it as said above, then choose Check the sandbox again in /settings › Permissions & sandbox, or turn it off for this mode under In modes.",
+				"Fix it as said above, then choose Check the sandbox again in /settings › Permissions & sandbox, or turn it off for this mode under Sandbox.",
 			),
 		);
 	}

@@ -309,10 +309,13 @@ export class FileBrowser implements Component {
 		if (this.tab === "produced") {
 			const { file, state } = this.files[index]!;
 			const where = dirname(this.shownPath(file.path));
+			// fork: a file a command deleted says so; one /undo cannot restore says that too.
+			const deleted = file.change === "deleted" && state === "absent";
+			const source = deleted ? t("deleted by a command") : t(SOURCE_LABEL[file.source]);
 			const parts = [
 				`${theme.fg("dim", FILE)} ${theme.fg(state === "absent" ? "dim" : "text", displayName(basename(file.path)))}`,
-				this.stateText(state),
-				theme.fg("dim", t(SOURCE_LABEL[file.source])),
+				deleted ? "" : this.stateText(state),
+				theme.fg("dim", file.undoable === false ? `${source} ${t("(no /undo)")}` : source),
 				where === "." ? "" : theme.fg("dim", displayName(where)),
 			];
 			return `  ${parts.filter(Boolean).join("  ")}`;
