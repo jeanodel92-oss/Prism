@@ -52,7 +52,10 @@ if [[ -n "$origin" ]]; then
 	echo "drive.sh: the test output still shows the user's workspace $taken; not starting" >&2
 	exit 1
 fi
-# hl.monitor applies the mode; hyprctl reports an error because it is not a dispatcher.
+# hl.monitor applies the mode; hyprctl reports an error because it is not a dispatcher. The mode first at scale 1, then
+# the scale: Hyprland checks a scale against the mode the output has, and set together a scale such as 1.5 for
+# 2880x1800 was refused against the new output's first mode, with a notice on the user's screen.
+hyprctl dispatch "hl.monitor({ output = \"PRISMTEST\", mode = \"$mode@60\", position = \"8000x0\", scale = 1 })" >/dev/null 2>&1 || true
 hyprctl dispatch "hl.monitor({ output = \"PRISMTEST\", mode = \"$mode@60\", position = \"8000x0\", scale = $scale })" >/dev/null 2>&1 || true
 # A named workspace has a negative id, which a move would read as relative: name it instead.
 workspace="$(hyprctl monitors -j | python3 -c 'import json,sys; w=[m for m in json.load(sys.stdin) if m["name"]=="PRISMTEST"][0]["activeWorkspace"]; print(w["id"] if w.get("id", 0) > 0 else "name:" + w["name"])')"

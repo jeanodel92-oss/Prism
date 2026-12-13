@@ -4,7 +4,7 @@
 	{ "do": "click", "selector": "#new-session" },
 	{ "do": "click", "selector": "#new-session" },
 	{ "do": "click", "selector": "#new-session" },
-	{ "do": "count", "selector": "#open-list li", "count": 1, "why": "an empty conversation is reused, not started again" },
+	{ "do": "count", "selector": "#session-groups li.open", "count": 1, "why": "an empty conversation is reused, not started again" },
 	{ "do": "awake", "awake": 1, "asleep": 0 },
 	{ "do": "log", "text": "measure blank-reused" },
 	{ "do": "sleep", "ms": 9000 },

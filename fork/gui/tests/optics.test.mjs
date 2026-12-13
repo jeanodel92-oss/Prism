@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WelcomeScene } from "../ui/js/optics.js";
 
+// What a layer the scene makes into a bitmap reads of its element (scene-raster.js).
+const frozenStub = { childNodes: [], clientWidth: 0, clientHeight: 0, getAttribute: () => null };
+
 test("without a drawing in the page, both boot choices animate on the shader, keep their aspect and pixel cap, and stop when hidden", () => {
 	const random = Math.random;
 	const globals = Object.fromEntries(["window", "document", "ResizeObserver", "requestAnimationFrame", "getComputedStyle", "setTimeout", "clearTimeout"].map((name) => [name, globalThis[name]]));
@@ -125,14 +128,18 @@ test("without a drawing in the page, both boot choices animate on the shader, ke
 
 test("the prism and the light page draw the vector scene, which runs only while the welcome shows", () => {
 	const random = Math.random;
-	const globals = Object.fromEntries(["window", "document", "ResizeObserver", "requestAnimationFrame", "getComputedStyle"].map((name) => [name, globalThis[name]]));
+	const globals = Object.fromEntries(["window", "document", "ResizeObserver", "requestAnimationFrame", "getComputedStyle", "MutationObserver"].map((name) => [name, globalThis[name]]));
+	// The blurred layers made into bitmaps (scene-raster.js): an empty layer, never drawn into one here.
+	globalThis.MutationObserver = class {
+		observe() {}
+	};
 	try {
 		for (const [choice, appearance] of [[0.99, "dark"], [0, "light"]]) {
 			const frames = [];
 			const classes = new Set();
 			let contexts = 0;
 			let dots = 0;
-			const layer = (name) => ({ classList: [name], style: {} });
+			const layer = (name) => ({ classList: [name], style: {}, ...frozenStub });
 			const dust = { classList: ["ps-dust"], style: {}, getContext: () => ({ setTransform() {}, clearRect() {}, beginPath() {}, arc() {}, fill: () => dots++ }) };
 			const fanB = layer("ps-fan");
 			const svg = { attrs: {}, setAttribute: (name, value) => (svg.attrs[name] = value) };
@@ -147,7 +154,7 @@ test("the prism and the light page draw the vector scene, which runs only while 
 			const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
 			container.querySelector = (selector) => (selector === ".prism-scene" ? art : selector === ".eclipse-scene" ? null : canvas);
 			globalThis.window = { innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, PrismOptics: { create: () => ++contexts } };
-			globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance } }, addEventListener() {} };
+			globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance }, style: { cssText: "" } }, addEventListener() {} };
 			globalThis.ResizeObserver = class { observe() {} };
 			globalThis.requestAnimationFrame = (frame) => frames.push(frame);
 			globalThis.getComputedStyle = () => ({ getPropertyValue: () => "255 255 255", opacity: "1" });
@@ -194,7 +201,7 @@ test("the prism and the light page draw the vector scene, which runs only while 
 		const classes = new Set();
 		const frames = [];
 		globalThis.requestAnimationFrame = (frame) => frames.push(frame);
-		const layer = (name) => ({ classList: [name], style: {} });
+		const layer = (name) => ({ classList: [name], style: {}, ...frozenStub });
 		const corona = { style: {} };
 		const bead = layer("es-bead");
 		const svg = { attrs: {}, setAttribute: (name, value) => (svg.attrs[name] = value) };
@@ -205,7 +212,7 @@ test("the prism and the light page draw the vector scene, which runs only while 
 			querySelector: (selector) => ({ ".es-corona": corona, ".es-bead": bead })[selector],
 			querySelectorAll: () => [svg],
 		};
-		const prism = { clientWidth: 1600, clientHeight: 900, children: [], querySelector: () => ({ style: {}, getContext: () => null }), querySelectorAll: () => [] };
+		const prism = { clientWidth: 1600, clientHeight: 900, children: [], querySelector: () => ({ style: {}, getContext: () => null, ...frozenStub }), querySelectorAll: () => [] };
 		const canvas = { style: {}, addEventListener() {} };
 		const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
 		container.querySelector = (selector) => (selector === ".eclipse-scene" ? eclipse : selector === ".prism-scene" ? prism : canvas);

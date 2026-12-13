@@ -55,7 +55,7 @@ The [download page](https://prism.odelserver.space/downloads/) gives each comman
 
 | Channel | How |
 |---|---|
-| Canary (one build per passing commit, can break) | `curl -fsSL https://prism.odelserver.space/install.sh \| sh -s -- --channel canary`; back with `prism update --channel stable` |
+| Canary (manual `canary/<version>` milestone builds, can break) | `curl -fsSL https://prism.odelserver.space/install.sh \| sh -s -- --channel canary`; back with `prism update --channel stable` |
 | Debian, Ubuntu | Signed apt repository `https://prism.odelserver.space/apt`, then `sudo apt install prism` |
 | Fedora | Signed dnf repository `https://prism.odelserver.space/rpm/prism.repo`, or COPR `jeanodel92/prism`, then `sudo dnf install prism` |
 | openSUSE | openSUSE Build Service repository `home:Jeanodel92` (Tumbleweed, Leap 16.0), then `sudo zypper install prism` |
@@ -82,6 +82,7 @@ Requirements: Linux, Node.js 22.19 or newer, npm, git, and `fd` and `ripgrep` on
 
 ```bash
 npm ci --ignore-scripts
+git config core.hooksPath .husky   # --ignore-scripts skips husky; enable the pre-commit hook
 ./pi-test.sh                       # run Prism from the sources
 npm run check                      # lint, format and type checks
 ./test.sh                          # tests, isolated from your own configuration

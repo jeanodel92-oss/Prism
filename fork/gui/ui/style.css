@@ -507,7 +507,108 @@ body.sidebar-collapsed .side-panel {
 	list-style: none;
 }
 
+/* one folder per project in the conversations' view, its heading folds its list. */
+.project-group + .project-group {
+	margin-top: 0.35rem;
+}
+
+/* the heading, dragged to move its folder, and its "+" for a new session there. */
+.project-bar {
+	display: flex;
+	align-items: center;
+}
+
+.project-add {
+	flex: none;
+	min-width: 1.7rem;
+	min-height: 1.7rem;
+	color: var(--ink-3);
+	opacity: 0;
+}
+
+.project-bar:hover .project-add,
+.project-add:focus-visible {
+	opacity: 1;
+}
+
+.project-group.drop-before {
+	box-shadow: 0 -2px 0 var(--ink-2);
+}
+
+#session-groups.drop-end > .project-group:not(.archived-group):nth-last-child(1 of .project-group:not(.archived-group)) {
+	box-shadow: 0 2px 0 var(--ink-2);
+}
+
+.project-group.dragging {
+	opacity: 0.5;
+}
+
+body.dragging-folder,
+body.dragging-folder * {
+	cursor: grabbing !important;
+	user-select: none;
+}
+
+/* min-width: a long folder name is cut, not pushing the "+" past the list's edge, which then scrolled sideways (maintainer's
+   QA of fork.13.1). */
+.project-head {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 0.35rem;
+	width: 100%;
+	min-width: 0;
+	min-height: 1.7rem;
+	padding: 0 0.5rem;
+	border-color: transparent;
+	background: none;
+	color: var(--ink-3);
+	font-size: 0.78rem;
+	font-weight: 500;
+	text-align: left;
+}
+
+.project-head:hover:not(:disabled) {
+	border-color: transparent;
+	background: var(--tint);
+	color: var(--ink-2);
+}
+
+.project-head .label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.project-head .chevron {
+	flex: none;
+	width: 0.45rem;
+	height: 0.45rem;
+	border-right: 1.5px solid currentColor;
+	border-bottom: 1.5px solid currentColor;
+	transform: translateY(-0.1rem) rotate(45deg);
+	transition: transform var(--ease);
+}
+
+.project-head[aria-expanded="false"] .chevron {
+	transform: rotate(-45deg);
+}
+
+#session-groups li.more .session-link {
+	color: var(--ink-3);
+	font-size: 0.8rem;
+}
+
+#session-groups > .muted {
+	margin: 0;
+	padding: 0.25rem 0.5rem;
+	color: var(--ink-3);
+	font-size: 0.85rem;
+}
+
 .session-list li {
+	position: relative;
 	display: flex;
 	align-items: center;
 	border-radius: var(--radius);
@@ -529,6 +630,11 @@ body.sidebar-collapsed .side-panel {
 	border-color: transparent;
 	color: var(--ink-2);
 	text-align: left;
+}
+
+/* 15 px cut the titles short. */
+#session-groups .session-link {
+	font-size: 0.85rem;
 }
 
 .session-list .session-link:hover {
@@ -556,14 +662,164 @@ body.sidebar-collapsed .side-panel {
 	font-variant-numeric: tabular-nums;
 }
 
-.session-list .close {
+.session-list .close,
+.session-list .session-more {
 	opacity: 0;
+}
+
+/* a row's "⋯" and "×" sit over its end, its date hidden under them while they show: the title
+   keeps the row's whole width otherwise. The glyph centred in its square, the square centred by its margins: a
+   transform would be replaced by a pressed button's (da.css), which dropped it by half its height. */
+.session-list li > .session-more,
+.session-list li > .close {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	margin: auto 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.6rem;
+	min-width: 0;
+	height: 1.6rem;
+	min-height: 0;
+	padding: 0;
+	line-height: 1;
+}
+
+.session-list li > .close {
+	right: 0.2rem;
+}
+
+.session-list li.open > .session-more {
+	right: 1.9rem;
+}
+
+.session-list li.past > .session-more {
+	right: 0.2rem;
+}
+
+.session-list li.open:hover .session-link,
+.session-list li.open.current .session-link,
+.session-list li.open:focus-within .session-link {
+	padding-right: 3.7rem;
+}
+
+.session-list li.past:hover .meta,
+.session-list li.past:focus-within .meta,
+.session-list li.past:has(.session-more[aria-expanded="true"]) .meta {
+	visibility: hidden;
+}
+
+.session-list li.open:has(.session-more[aria-expanded="true"]) .session-link {
+	padding-right: 3.7rem;
 }
 
 .session-list li:hover .close,
 .session-list li.current .close,
-.session-list .close:focus-visible {
+.session-list .close:focus-visible,
+.session-list li:hover .session-more,
+.session-list li.current .session-more,
+.session-list .session-more:focus-visible,
+.session-list .session-more[aria-expanded="true"] {
 	opacity: 1;
+}
+
+/* A touch screen has no hover: the "…" stays visible. */
+@media (hover: none) {
+	.session-list .session-more {
+		opacity: 1;
+	}
+
+	.session-list li.open .session-link {
+		padding-right: 3.7rem;
+	}
+
+	.session-list li.past .session-link {
+		padding-right: 2rem;
+	}
+}
+
+.session-list .pin-mark {
+	flex: none;
+	width: 0.4rem;
+	height: 0.4rem;
+	border-radius: 50%;
+	background: var(--ink-3);
+}
+
+/* a session's "…" menu (popup-menu.js). */
+.popup-menu {
+	position: fixed;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	min-width: 11rem;
+	max-width: min(20rem, calc(100vw - 8px));
+	padding: 0.25rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+	box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.35);
+	font-size: 0.85rem;
+}
+
+.popup-item {
+	display: flex;
+	align-items: center;
+	gap: 1rem;
+	min-height: 1.9rem;
+	border-color: transparent;
+	text-align: left;
+}
+
+.popup-item .label {
+	flex: 1;
+}
+
+.popup-item:hover:not(:disabled),
+.popup-item:focus-visible,
+.popup-item[aria-expanded="true"] {
+	border-color: transparent;
+	background: var(--surface-2);
+	outline: none;
+}
+
+.popup-item.danger-text {
+	color: var(--error);
+}
+
+.popup-chevron {
+	color: var(--ink-3);
+}
+
+.popup-separator {
+	width: 100%;
+	margin: 0.25rem 0;
+	border: 0;
+	border-top: 1px solid var(--line);
+}
+
+.popup-question {
+	margin: 0.35rem 0.5rem 0.5rem;
+	color: var(--ink-2);
+	white-space: normal;
+}
+
+.popup-menu .field {
+	margin: 0 0.25rem 0.5rem;
+}
+
+.popup-answers {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.4rem;
+	padding: 0 0.25rem 0.25rem;
+}
+
+.popup-answers button.danger {
+	border-color: var(--error);
+	color: var(--error);
 }
 
 .main {

@@ -1,7 +1,9 @@
+import { FrozenLayer, frozenKey } from "./scene-raster.js";
+
 // The welcome's prism: vector layers in index.html, drawn by the browser at the
 // screen's resolution instead of the site's shader at a fraction of it. Per frame this moves only small things: the
 // dust in the beam (its own canvas, the beam's size), the crossfade of the two fans, and each layer by a few pixels
-// with the pointer, the nearer ones more. The blurred layers are never repainted. The glass is a regular prism: its
+// with the pointer, the nearer ones more. The blurred layers are bitmaps (scene-raster.js). The glass is a regular prism: its
 // back triangle is the front one moved by one vector, (230, 40), so its edges in depth are parallel.
 
 // The frame of the drawing (viewBox) and the beam in it: from off the left edge to where it enters the glass.
@@ -19,6 +21,8 @@ const DUST = 90;
 const FAN_MS = 11_000;
 // How far each layer follows the pointer, in pixels: the nearer, the more.
 const DEPTH = { "ps-back": 3, "ps-fan": 6, "ps-dust": 12, "ps-glass": 9 };
+// The blurred layers, whose drawing never changes while the scene runs: drawn once into a bitmap each.
+const FROZEN = [".ps-back", ".ps-fan-a", ".ps-fan-b"];
 
 export class PrismScene {
 	constructor(root) {
@@ -28,6 +32,7 @@ export class PrismScene {
 		this.dust = root.querySelector(".ps-dust");
 		this.ctx = null;
 		this.fanB = root.querySelector(".ps-fan-b");
+		this.frozen = FROZEN.map((selector) => root.querySelector(selector)).filter(Boolean).map((svg) => new FrozenLayer(svg));
 		this.box = null;
 		this.size = [0, 0];
 		// Each mote: where along the beam (u), how far off it (v, in frame units), its speed, size and phase.
@@ -69,6 +74,7 @@ export class PrismScene {
 	/** One frame at `now` (ms), the pointer eased to `mouse` (-1…1 on each axis); `still` draws without motion. */
 	draw(now, mouse = [0, 0], still = false) {
 		this.#place();
+		for (const layer of this.frozen) layer.update(frozenKey(layer.svg));
 		const dt = still || !this.last ? 0 : Math.min(0.1, (now - this.last) / 1000);
 		this.last = now;
 		for (const [el, depth] of this.layers) {

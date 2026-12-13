@@ -91,6 +91,29 @@ export interface DetectedServer {
 type Json = Record<string, unknown>;
 
 const TIMEOUT_MS = 5000;
+/** Bounded concurrency for server-kind probes and vLLM /tokenize-/detokenize probes. */
+const DETECT_CONCURRENCY = 4;
+const VLLM_PROBE_CONCURRENCY = 2;
+
+/** Runs `work` over `items` with at most `limit` in flight, preserving input order. */
+async function mapWithConcurrency<T, R>(
+	items: readonly T[],
+	limit: number,
+	work: (item: T) => Promise<R>,
+): Promise<R[]> {
+	const results = new Array<R>(items.length);
+	let next = 0;
+	const workers = Math.min(Math.max(1, limit), items.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (next < items.length) {
+				const index = next++;
+				results[index] = await work(items[index]!);
+			}
+		}),
+	);
+	return results;
+}
 /**
  * fork: the most a server's answer to a detection request may hold. A large model list
  * is under 1 MiB; a server that answers without end is cut here instead of filling the engine.
@@ -244,6 +267,7 @@ async function detectLlamaCpp(
 	modelIds: string[],
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
+	preloadedModels?: Json,
 ): Promise<DetectedServer> {
 	const slots = await readJson(`${root}/slots`, apiKey, signal);
 	const slotContexts = Array.isArray(slots)
@@ -256,7 +280,7 @@ async function detectLlamaCpp(
 	// reduced, not spread: `Math.min(...list)` overflows the stack on a very long /slots answer.
 	const slotContext = slotContexts.length > 0 ? slotContexts.reduce((a, b) => Math.min(a, b)) : undefined;
 	const contextWindow = slotContext ?? positive(record(props.default_generation_settings)?.n_ctx);
-	const listed = record(await readJson(`${root}/v1/models`, apiKey, signal));
+	const listed = preloadedModels ?? record(await readJson(`${root}/v1/models`, apiKey, signal));
 	const entries = Array.isArray(listed?.data) ? listed.data.map(record) : [];
 	return {
 		kind: "llama.cpp",
@@ -417,13 +441,16 @@ async function vllmThinking(
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<TemplateThinking | undefined> {
-	const tokensByEffort = new Map<string, number[]>();
-	for (const effort of ["none", ...EFFORT_LEVELS]) {
+	const effortOrder = ["none", ...EFFORT_LEVELS] as const;
+	const tokenized = await mapWithConcurrency(effortOrder, VLLM_PROBE_CONCURRENCY, async (effort) => {
 		const body = { model: id, messages: VLLM_PROBE_MESSAGES, reasoning_effort: effort };
 		const tokens = record(await readJson(`${root}/tokenize`, apiKey, signal, body))?.tokens;
-		if (Array.isArray(tokens) && tokens.every((token) => typeof token === "number")) {
-			tokensByEffort.set(effort, tokens);
-		}
+		return Array.isArray(tokens) && tokens.every((token) => typeof token === "number") ? tokens : undefined;
+	});
+	const tokensByEffort = new Map<string, number[]>();
+	for (let i = 0; i < effortOrder.length; i++) {
+		const tokens = tokenized[i];
+		if (tokens) tokensByEffort.set(effortOrder[i]!, tokens);
 	}
 	if (tokensByEffort.size === 0) return { levels: { off: "none" } };
 	const groups = new Map<string, string[]>();
@@ -433,11 +460,15 @@ async function vllmThinking(
 	}
 	if (groups.size < 2) return undefined;
 
-	const texts = new Map<string, string>();
-	for (const [key, efforts] of groups) {
+	const groupEntries = [...groups.entries()];
+	const detokenized = await mapWithConcurrency(groupEntries, VLLM_PROBE_CONCURRENCY, async ([, efforts]) => {
 		const body = { model: id, tokens: tokensByEffort.get(efforts[0]!) };
 		const prompt = record(await readJson(`${root}/detokenize`, apiKey, signal, body))?.prompt;
-		texts.set(key, typeof prompt === "string" ? prompt : "");
+		return typeof prompt === "string" ? prompt : "";
+	});
+	const texts = new Map<string, string>();
+	for (let i = 0; i < groupEntries.length; i++) {
+		texts.set(groupEntries[i]![0], detokenized[i]!);
 	}
 	const kept = new Set<string>();
 	for (const [key, efforts] of groups) {
@@ -504,16 +535,22 @@ export async function detectCapabilities(
 	options: { probeThinking?: boolean } = {},
 ): Promise<DetectedServer> {
 	const root = serverRoot(baseUrl);
-	const props = record(await readJson(`${root}/props`, apiKey, signal));
+	// Probe the four server-kind endpoints with bounded concurrency, then pick in fixed priority order.
+	const [propsRaw, versionRaw, lmStudioRaw, listedRaw] = await mapWithConcurrency(
+		[`${root}/props`, `${root}/api/version`, `${root}/api/v1/models`, `${root}/v1/models`],
+		DETECT_CONCURRENCY,
+		(url) => readJson(url, apiKey, signal),
+	);
+	const props = record(propsRaw);
 	if (props?.role === "router") return detectLlamaCppRouter(root, modelIds, apiKey, signal);
+	const listed = record(listedRaw);
 	if (props && ("default_generation_settings" in props || "total_slots" in props)) {
-		return detectLlamaCpp(root, props, modelIds, apiKey, signal);
+		return detectLlamaCpp(root, props, modelIds, apiKey, signal, listed);
 	}
-	const version = record(await readJson(`${root}/api/version`, apiKey, signal));
+	const version = record(versionRaw);
 	if (typeof version?.version === "string") return detectOllama(root, modelIds, apiKey, signal);
-	const lmStudio = record(await readJson(`${root}/api/v1/models`, apiKey, signal));
+	const lmStudio = record(lmStudioRaw);
 	if (Array.isArray(lmStudio?.models)) return detectLmStudio(lmStudio.models, modelIds);
-	const listed = record(await readJson(`${root}/v1/models`, apiKey, signal));
 	const entries = Array.isArray(listed?.data) ? listed.data.map(record) : [];
 	if (entries.some((entry) => entry?.owned_by === "vllm")) {
 		return detectVllm(root, entries, modelIds, apiKey, signal, options.probeThinking !== false);

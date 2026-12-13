@@ -842,7 +842,8 @@ function getMessageActivityTime(entry: SessionMessageEntry): number | undefined 
 	return Number.isNaN(t) ? undefined : t;
 }
 
-async function buildSessionInfo(
+// fork: exported for the window's cached list of every project's sessions (src/fork/session-list-cache.ts).
+export async function buildSessionInfo(
 	filePath: string,
 	signal?: AbortSignal,
 	fileStats?: Stats,

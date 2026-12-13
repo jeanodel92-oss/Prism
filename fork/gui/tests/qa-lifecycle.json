@@ -16,7 +16,7 @@
 	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
 	{ "do": "count", "selector": "#surface > .panel:not(.view-measure)", "count": 0, "why": "another conversation shows its own interactions only" },
 	{ "do": "focused", "selector": "#input" },
-	{ "do": "click", "selector": "#open-list li:first-child .session-link", "sidebar": true },
+	{ "do": "click", "selector": "#session-groups li.open:first-child .session-link", "sidebar": true },
 	{ "do": "wait", "selector": "#surface .panel.files .files-list li", "why": "back in the first one, its panel is still open" },
 	{ "do": "count", "selector": "#surface > .panel:not(.view-measure)", "count": 1 },
 	{ "do": "focused", "selector": ".panel.files .files-bar .field" },

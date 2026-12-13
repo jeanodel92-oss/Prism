@@ -38,6 +38,7 @@ import ignore from "ignore";
 import { minimatch } from "minimatch";
 import { gt, maxSatisfying, rcompare, satisfies, valid, validRange } from "semver";
 import { CONFIG_DIR_NAME } from "../config.ts";
+import { rootSkill } from "../fork/package-root-skill.ts";
 import { spawnProcess, spawnProcessSync } from "../utils/child-process.ts";
 import { type GitSource, parseGitUrl } from "../utils/git.ts";
 import { canonicalizePath, isLocalPath, markPathIgnoredByCloudSync, resolvePath } from "../utils/paths.ts";
@@ -2281,6 +2282,11 @@ export class DefaultPackageManager implements PackageManager {
 				}
 				hasAnyDir = true;
 			}
+			const skill = rootSkill(packageRoot, resourceType);
+			if (skill) {
+				this.addResource(this.getTargetMap(accumulator, resourceType), skill, metadata, true);
+				hasAnyDir = true;
+			}
 		}
 		return hasAnyDir;
 	}
@@ -2311,6 +2317,8 @@ export class DefaultPackageManager implements PackageManager {
 				this.addResource(target, f, metadata, true);
 			}
 		}
+		const skill = rootSkill(packageRoot, resourceType);
+		if (skill) this.addResource(target, skill, metadata, true);
 	}
 
 	private applyPackageFilter(
@@ -2379,7 +2387,8 @@ export class DefaultPackageManager implements PackageManager {
 
 		const conventionDir = join(packageRoot, resourceType);
 		if (!existsSync(conventionDir)) {
-			return { allFiles: [], enabledByManifest: new Set() };
+			const skill = rootSkill(packageRoot, resourceType);
+			return { allFiles: skill ? [skill] : [], enabledByManifest: new Set(skill ? [skill] : []) };
 		}
 		const allFiles = collectResourceFiles(conventionDir, resourceType);
 		return { allFiles, enabledByManifest: new Set(allFiles) };

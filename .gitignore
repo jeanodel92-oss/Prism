@@ -48,3 +48,5 @@ packages/agent/docs/extensions/pi-server-artifact/index.md
 !packages/coding-agent/vendor/node_modules/**/dist/
 # fork (R1.18): forked plugins, published files included.
 !packages/coding-agent/vendor/forks/**/dist/
+# fork: local machine-specific launch configuration (also covered by .claude/ above).
+.claude/launch.json

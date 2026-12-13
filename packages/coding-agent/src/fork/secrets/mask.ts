@@ -25,13 +25,18 @@ interface Form {
 	label: string;
 }
 
-const formsCache = new WeakMap<Secrets, Form[]>();
+interface CompiledForms {
+	list: Form[];
+	minLength: number;
+}
+
+const formsCache = new WeakMap<Secrets, CompiledForms>();
 
 /** Each secret and, when it differs, its form inside a JSON string; longest first, so a key that holds another goes whole. */
-function forms(secrets: Secrets): Form[] {
-	let list = formsCache.get(secrets);
-	if (!list) {
-		list = [];
+function compiledForms(secrets: Secrets): CompiledForms {
+	let entry = formsCache.get(secrets);
+	if (!entry) {
+		const list: Form[] = [];
 		for (const [value, name] of secrets) {
 			const label = secretLabel(name);
 			list.push({ value, label });
@@ -39,12 +44,19 @@ function forms(secrets: Secrets): Form[] {
 			if (escaped !== value) list.push({ value: escaped, label });
 		}
 		list.sort((a, b) => b.value.length - a.value.length);
-		formsCache.set(secrets, list);
+		const minLength = list.length > 0 ? list[list.length - 1]!.value.length : Number.POSITIVE_INFINITY;
+		entry = { list, minLength };
+		formsCache.set(secrets, entry);
 	}
-	return list;
+	return entry;
 }
 
-function replaceForms(text: string, list: readonly Form[], count?: MaskCount): string {
+function forms(secrets: Secrets): Form[] {
+	return compiledForms(secrets).list;
+}
+
+function replaceForms(text: string, list: readonly Form[], count?: MaskCount, minLength = 0): string {
+	if (text.length < minLength) return text;
 	let masked = text;
 	for (const { value, label } of list) {
 		if (!masked.includes(value)) continue;
@@ -57,7 +69,9 @@ function replaceForms(text: string, list: readonly Form[], count?: MaskCount): s
 
 /** `text` with each known secret, raw or JSON-escaped, replaced by its label. */
 export function maskText(text: string, secrets: Secrets, count?: MaskCount): string {
-	return secrets.size ? replaceForms(text, forms(secrets), count) : text;
+	if (!secrets.size) return text;
+	const compiled = compiledForms(secrets);
+	return replaceForms(text, compiled.list, count, compiled.minLength);
 }
 
 /** Field names a secret is kept under: `apiKey`, `sessionToken`, `client_secret`, `X_PASSWORD`, `Authorization`… */
@@ -97,12 +111,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * (a class instance, a buffer) too.
  */
 export function maskValue<T>(value: T, secrets: Secrets, options: MaskOptions = {}): T {
-	const list = forms(secrets);
+	const compiled = compiledForms(secrets);
+	const { list, minLength } = compiled;
 	if (list.length === 0 && options.byName === undefined && !options.text) return value;
 	// An object met twice gets the same copy; one met inside itself (a cycle) is left as it is.
 	const copies = new WeakMap<object, unknown>();
 	const text = (input: string) => {
-		const masked = list.length ? replaceForms(input, list, options.count) : input;
+		const masked = list.length ? replaceForms(input, list, options.count, minLength) : input;
 		return options.text ? options.text(masked) : masked;
 	};
 	const visit = (input: unknown): unknown => {
@@ -157,6 +172,86 @@ export function maskValue<T>(value: T, secrets: Secrets, options: MaskOptions = 
 	return visit(value) as T;
 }
 
+const SNAP_ARR = Symbol("arr");
+const SNAP_OBJ = Symbol("obj");
+const SNAP_RAW = Symbol("raw");
+
+interface CleanMessageMemo {
+	/** Deeply frozen: JS prevents any in-place mutation, so no re-verification is needed. */
+	frozen: boolean;
+	/** Flat structural + string-reference snapshot for mutable objects: catches any in-place mutation. */
+	tokens?: readonly unknown[];
+}
+
+const cleanContextMessages = new WeakMap<Secrets, WeakMap<object, CleanMessageMemo>>();
+
+function captureCleanMemo(root: object): CleanMessageMemo | undefined {
+	const seen = new Set<object>();
+	const tokens: unknown[] = [];
+	let allFrozen = true;
+	const walk = (input: unknown): boolean => {
+		if (typeof input !== "object" || input === null) {
+			tokens.push(input);
+			return true;
+		}
+		if (seen.has(input)) return false; // cyclic: never memoize
+		seen.add(input);
+		if (Array.isArray(input)) {
+			if (!Object.isFrozen(input)) allFrozen = false;
+			tokens.push(SNAP_ARR, input.length);
+			for (let i = 0; i < input.length; i++) {
+				if (!walk(input[i])) return false;
+			}
+			return true;
+		}
+		if (!isPlainObject(input)) {
+			tokens.push(SNAP_RAW, input);
+			return true;
+		}
+		if (!Object.isFrozen(input)) allFrozen = false;
+		const keys = Object.keys(input);
+		tokens.push(SNAP_OBJ, keys.length);
+		for (const key of keys) {
+			const desc = Object.getOwnPropertyDescriptor(input, key);
+			if (!desc || typeof desc.get === "function") return false; // accessor: never memoize
+			tokens.push(key);
+			if (!walk(desc.value)) return false;
+		}
+		return true;
+	};
+	if (!walk(root)) return undefined;
+	return allFrozen ? { frozen: true } : { frozen: false, tokens };
+}
+
+function matchesCleanTokens(root: object, tokens: readonly unknown[]): boolean {
+	let cursor = 0;
+	const check = (input: unknown): boolean => {
+		if (typeof input !== "object" || input === null) {
+			return cursor < tokens.length && Object.is(tokens[cursor++], input);
+		}
+		if (Array.isArray(input)) {
+			if (tokens[cursor++] !== SNAP_ARR || tokens[cursor++] !== input.length) return false;
+			for (let i = 0; i < input.length; i++) {
+				if (!check(input[i])) return false;
+			}
+			return true;
+		}
+		if (!isPlainObject(input)) {
+			return tokens[cursor++] === SNAP_RAW && tokens[cursor++] === input;
+		}
+		const keys = Object.keys(input);
+		if (tokens[cursor++] !== SNAP_OBJ || tokens[cursor++] !== keys.length) return false;
+		for (const key of keys) {
+			if (tokens[cursor++] !== key) return false;
+			const desc = Object.getOwnPropertyDescriptor(input, key);
+			if (!desc || typeof desc.get === "function") return false;
+			if (!check(desc.value)) return false;
+		}
+		return true;
+	};
+	return check(root) && cursor === tokens.length;
+}
+
 /**
  * The request to the model with the known secrets masked in its system prompt, its tools and every message but the
  * model's own. Those came from the model, so masking them protects nothing; and a reasoning block changed under its
@@ -166,9 +261,22 @@ export function maskModelContext<
 	C extends { systemPrompt?: string; messages: readonly { role: string }[]; tools?: readonly unknown[] },
 >(context: C, secrets: Secrets): C {
 	if (secrets.size === 0) return context;
-	const messages = context.messages.map((message) =>
-		message.role === "assistant" ? message : maskValue(message, secrets),
-	);
+	let messageCache = cleanContextMessages.get(secrets);
+	if (!messageCache) {
+		messageCache = new WeakMap();
+		cleanContextMessages.set(secrets, messageCache);
+	}
+	const messages = context.messages.map((message) => {
+		if (message.role === "assistant") return message;
+		const memo = messageCache.get(message);
+		if (memo && (memo.frozen || (memo.tokens && matchesCleanTokens(message, memo.tokens)))) return message;
+		const masked = maskValue(message, secrets);
+		if (masked === message) {
+			const next = captureCleanMemo(message);
+			if (next) messageCache.set(message, next);
+		}
+		return masked;
+	});
 	return {
 		...context,
 		...(context.systemPrompt === undefined ? {} : { systemPrompt: maskText(context.systemPrompt, secrets) }),

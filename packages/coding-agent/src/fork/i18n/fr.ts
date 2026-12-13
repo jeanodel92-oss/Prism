@@ -529,13 +529,21 @@ export const FR: Record<string, string> = {
 	"All projects (global)": "Tous les projets (global)",
 	"This project only": "Ce projet seulement",
 	"Source of the skill package": "Source du paquet de skills",
-	"npm:name, git:github.com/user/repo, a URL or a local folder":
-		"npm:nom, git:github.com/utilisateur/depot, une URL ou un dossier local",
+	"npm:name, git:github.com/user/repo, a URL (of a repository or a SKILL.md file) or a local folder":
+		"npm:nom, git:github.com/utilisateur/depot, une URL (d’un dépôt ou d’un fichier SKILL.md) ou un dossier local",
+	"Replace this skill?": "Remplacer ce skill ?",
+	"A skill named {0} is already in {1}.": "Un skill nommé {0} se trouve déjà dans {1}.",
+	"Installed the skill {0} in {1}.": "Skill {0} installé dans {1}.",
+	"{0} could not be installed: {1}": "{0} n’a pas pu être installé : {1}",
+	"larger than 512 KB": "plus de 512 Ko",
+	"no description in its front matter, so it is not a skill file":
+		"pas de description dans son en-tête, ce n’est donc pas un fichier de skill",
+	"no name in it": "aucun nom",
 	"Installing {0}…": "Installation de {0}…",
 	"Installed {0}.": "{0} installé.",
 	"This package brings no skill": "Ce paquet n’apporte aucune skill",
-	"{0} is installed, but Prism found no skill in it: skills go in its skills folder, or where the pi key of its package.json says. Remove it?":
-		"{0} est installé, mais Prism n’y a trouvé aucune skill : elles se trouvent dans son dossier skills, ou là où l’indique la clé pi de son package.json. Le retirer ?",
+	"{0} is installed, but Prism found no skill in it: skills go in its skills folder, at its root as a single SKILL.md, or where the pi key of its package.json says. Remove it?":
+		"{0} est installé, mais Prism n’y a trouvé aucune skill : elles se trouvent dans son dossier skills, à sa racine sous la forme d’un seul SKILL.md, ou là où l’indique la clé pi de son package.json. Le retirer ?",
 	"Removed {0}.": "{0} retiré.",
 	"Installed {0}, without skills.": "{0} installé, sans skill.",
 	"Skill packages are up to date.": "Les paquets de skills sont à jour.",

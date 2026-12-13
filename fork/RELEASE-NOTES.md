@@ -5,6 +5,31 @@ site show these notes. Earlier versions (before 1.0.0-fork.12) were private prev
 
 ## [Unreleased]
 
+## [1.0.0-fork.13.1] - 2026-12-12
+
+### Added
+- The desktop window's side menu now groups conversations by project folder: one foldable heading per folder, its open conversations then its saved ones, most recently active folders first. Saved conversations from every project are listed, not only the current folder's.
+- In the desktop window's side menu, drag a folder heading to reorder folders (a long press on the phone), and use its "+" to start a session in that folder. Each saved session has a "⋯" menu to pin it, export it (JSONL or HTML; to the phone's Downloads from the phone), rename, fork, archive or delete it; archived sessions stay under "Archived". The order, pins and archives are the same in every window and on the phone.
+- `/skills` installs a skill from the address of its SKILL.md file, and from a repository whose root is a single SKILL.md.
+
+### Changed
+- Detecting local servers and probing vLLM thinking levels now runs probes in parallel with bounded concurrency, making `/login` and model list refreshes faster while keeping the same priority order.
+- Secret masking across conversation history now reuses cached patterns and verified clean messages, reducing per-request overhead without weakening redaction.
+- Tracking files changed by shell commands outside Git now scans asynchronously so the interface stays responsive.
+- The `prism-remote` phone server binary is now built stripped and size-optimized in release mode (about half its previous size).
+
+### Fixed
+- Clicking in the desktop window no longer stalls it for a fraction of a second on large screens.
+- A conversation whose folder was deleted no longer shows its error again each time another conversation is closed, and a new conversation started from it opens in the default folder.
+- The model now reads the skills of installed packages without asking for permission.
+- Two project folders with the same name now show enough of their path to tell them apart in the desktop window's side menu.
+- In the desktop window, `/skill:name` no longer says the command is terminal-only when the skill was turned on or added after the conversation opened (for example with `/skills`).
+- Temporary Git snapshots left behind by crashed or forcibly killed sessions are now cleaned up automatically at startup, without touching active sessions.
+- Symbol editing now recognizes standalone `*/` block-comment closing lines, no longer mistakes code lines starting with `*` for comments, and retries cleanly after a transient grammar load error.
+- Large checkpoint histories no longer risk hitting call-stack limits when scanning indices.
+- With the Claude Code provider, tool calls that run longer than five minutes (a long script, or a question waiting for your answer) are no longer dropped, which also blocked the model's next tool call.
+- The Claude Code provider now identifies itself as Prism instead of a generic headless client, which reported issues show uses up the subscription's 5-hour limit about twice as fast for the same work.
+
 ## [1.0.0-fork.13] - 2026-12-06
 
 ### Added

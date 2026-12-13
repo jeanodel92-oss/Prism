@@ -1,0 +1,17 @@
+[
+	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
+	{ "do": "type", "text": "/skills" },
+	{ "do": "send" },
+	{ "do": "click", "selector": ".panel.native-command:not(.closing) .listbox li", "text": "gui-reader" },
+	{ "do": "click", "selector": ".panel.native-command:not(.closing) button[data-item='toggle']", "text": "Turn it on" },
+	{ "do": "wait", "selector": ".panel.native-command:not(.closing) .listbox li .listbox-meta", "text": "on" },
+	{ "do": "click", "selector": ".panel.native-command:not(.closing) .panel-close" },
+	{ "do": "wait", "selector": ".panel.native-command", "gone": true },
+	{ "do": "type", "text": "/skill:gui-reader md" },
+	{ "do": "send" },
+	{ "do": "wait", "selector": ".msg.assistant .md", "timeout": 30000, "why": "a skill turned on in /skills runs from the window" },
+	{ "do": "absent", "selector": "#toasts .toast", "text": "terminal only" },
+	{ "do": "wait", "selector": ".composer[data-busy='false']", "timeout": 30000 },
+	{ "do": "shot", "name": "skill-command" },
+	{ "do": "quit" }
+]

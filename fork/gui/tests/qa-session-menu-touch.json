@@ -1,0 +1,11 @@
+[
+	{"do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000},
+	{"do": "wait", "selector": "#session-groups .project-group .project-head", "text": "y/same", "sidebar": true},
+	{"do": "drag", "touch": true, "hold": 0, "selector": "#session-groups .project-head", "text": "y/same", "to": "#session-groups .project-group .project-bar", "toText": "alpha", "why": "by touch, a swipe without a long press scrolls: the folder stays"},
+	{"do": "wait", "selector": "#session-groups .project-group:nth-child(2) .project-head", "text": "alpha", "sidebar": true},
+	{"do": "drag", "touch": true, "hold": 600, "selector": "#session-groups .project-head", "text": "y/same", "to": "#session-groups .project-group .project-bar", "toText": "alpha", "why": "a long press then a move drags the folder"},
+	{"do": "wait", "selector": "#session-groups .project-group:nth-child(2) .project-head", "text": "y/same", "sidebar": true},
+	{"do": "wait", "selector": "#session-groups .project-group:nth-child(3) .project-head", "text": "alpha", "sidebar": true},
+	{"do": "shot", "name": "touch-dragged"},
+	{"do": "quit"}
+]

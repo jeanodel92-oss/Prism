@@ -80,3 +80,76 @@ jobs:
 
       - name: Test
         run: npm test
+
+  mcp-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # Runs pi's MCP client from source against the pinned official conformance suite and fails on
+      # regressions against packages/coding-agent/test/mcp-conformance/baseline.json.
+      - name: MCP client conformance
+        run: npm run test:mcp-conformance
+
+  window-and-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Install window development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+
+      # The page tests load marked, mermaid, KaTeX and pi-tui's fuzzy matcher from ui/vendor, which is gitignored.
+      - name: Prepare the window's third-party files
+        run: fork/gui/scripts/prepare.sh
+
+      - name: Window page tests
+        run: node --experimental-test-module-mocks --test fork/gui/tests/*.test.mjs
+
+      - name: Engine host and phone link (Rust)
+        working-directory: fork
+        run: cargo test --locked -p prism-host -p prism-phone -p prism-link
+
+      - name: Phone server (Rust)
+        working-directory: fork/android/server
+        run: cargo test --locked
+
+      - name: Window (Rust)
+        working-directory: fork/gui/src-tauri
+        run: cargo test --locked
+
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Check the install lock matches the root lock
+        run: node scripts/generate-coding-agent-install-lock.mjs --check
+
+      - name: Audit what Prism ships
+        working-directory: packages/coding-agent/install-lock
+        run: npm audit --package-lock-only --omit=dev --audit-level=moderate

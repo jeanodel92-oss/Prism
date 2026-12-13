@@ -2944,13 +2944,15 @@ const isDirectory = (path: string) => {
 
 /**
  * Prism's own files the file tools read and commands do not (sandbox.md § 9.5): its documentation and examples,
- * the skills, prompts, themes and extensions of its folder, and the logs of this session's background tasks.
+ * the skills, prompts, themes and extensions of its folder and of the packages installed there (git, npm), and the
+ * logs of this session's background tasks. the model reading an installed package's skill,
+ * which the system prompt lists for it, no longer asks.
  */
 function prismResources(): string[] {
 	const agentDir = getAgentDir();
 	return [
 		getPackageDir(),
-		...["skills", "prompts", "themes", "extensions"].map((name) => join(agentDir, name)),
+		...["skills", "prompts", "themes", "extensions", "git", "npm"].map((name) => join(agentDir, name)),
 		...(backgroundTasks() ?? []).map((task) => task.logPath),
 	].map((path) => realPath(path));
 }

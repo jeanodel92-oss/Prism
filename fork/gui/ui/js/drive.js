@@ -4,6 +4,7 @@
 
 import { Panel } from "./components.js";
 import { lifecycle } from "./lifecycle.js";
+import { setFrozen } from "./scene-raster.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -240,6 +241,111 @@ export async function runDrive(app) {
 					el.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
 					el.dispatchEvent(new MouseEvent("mouseup", at));
 					el.dispatchEvent(new MouseEvent("click", at));
+					break;
+				}
+				case "hover": {
+					// The mouse comes over an element (pointerenter, which does not bubble, then pointerover).
+					const el = await waitFor(step);
+					el.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse", bubbles: false }));
+					el.dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }));
+					break;
+				}
+				case "scene-front": {
+					// The scene runs only while the window is in front, which the hidden test window never is: it acts as if it
+					// were, to measure what the running scene costs (folding on the welcome).
+					document.hasFocus = () => true;
+					app.scene.setVisible(app.scene.visible);
+					await sleep(step.ms ?? 500);
+					await log(`scene-front running=${app.scene.running} vector=${app.scene.isVector}`);
+					break;
+				}
+				case "watch-frames": {
+					// For `ms` ms while the user works the window: each frame longer than `over` ms (40), with what happened just
+					// before it (presses, clicks, focus, the window coming to the front). For a freeze only a real screen shows.
+					const t0 = performance.now();
+					const events = [];
+					const at = () => Math.round(performance.now() - t0);
+					const what = (event) => {
+						const el = event.target instanceof Element ? event.target.closest("button, a, input, textarea, [id]") : null;
+						const name = el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}.${String(el.className).split(" ")[0]} ${(el.textContent ?? "").trim().slice(0, 30)}` : String(event.target);
+						events.push(`${at()} ${event.type} ${name}`);
+					};
+					const names = ["pointerdown", "click", "focusin", "focus", "blur"];
+					for (const name of names) window.addEventListener(name, what, true);
+					let previous = performance.now();
+					let frames = 0;
+					while (performance.now() - t0 < (step.ms ?? 30000)) {
+						await new Promise(requestAnimationFrame);
+						const now = performance.now();
+						frames++;
+						if (now - previous > (step.over ?? 40)) {
+							const recent = events.filter((line) => Number(line.split(" ")[0]) >= previous - t0 - 300);
+							const wall = Date.now() - (performance.now() - previous);
+							await log(`watch-frames long=${Math.round(now - previous)} at=${Math.round(previous - t0)} wall=${Math.round(wall)} scene=${app.scene.running} after: ${recent.join(" | ")}`);
+						}
+						previous = now;
+					}
+					for (const name of names) window.removeEventListener(name, what, true);
+					await log(`watch-frames done frames=${frames} ms=${Math.round(performance.now() - t0)} events=${events.length}`);
+					break;
+				}
+				case "scene-frozen": {
+					// The scene's blurred layers as bitmaps (`on`, the default) or drawn live, to compare the two (scene-raster.js).
+					setFrozen(step.on !== false);
+					await sleep(step.ms ?? 600);
+					await log(`scene-frozen ${step.on !== false} images=${document.querySelectorAll("#scene svg > image").length}`);
+					break;
+				}
+				case "click-timed": {
+					// A click, then the frames that follow it for `span` ms (500): how long until the first frame, the longest one
+					// and when it began, and the time the click's handler took (folding a folder). With `real`, pressed
+					// and released first as a mouse would, which focuses a button unless its mousedown is prevented: the focus
+					// taken while the fold redrew the list was what cost.
+					const el = await waitFor(step);
+					const t0 = performance.now();
+					if (step.real) {
+						// As a real mouse: press (which focuses a button), release, click.
+						const box = el.getBoundingClientRect();
+						const at = { bubbles: true, cancelable: true, button: 0, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+						el.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
+						if (el.dispatchEvent(new MouseEvent("mousedown", at))) el.focus();
+						el.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse", isPrimary: true }));
+						el.dispatchEvent(new MouseEvent("mouseup", at));
+					}
+					el.click();
+					const clicked = performance.now() - t0;
+					let previous = performance.now();
+					let longest = 0;
+					let longestAt = 0;
+					let first;
+					while (performance.now() - t0 < (step.span ?? 500)) {
+						await new Promise(requestAnimationFrame);
+						const now = performance.now();
+						first ??= now - t0;
+						if (now - previous > longest) {
+							longest = now - previous;
+							longestAt = previous - t0;
+						}
+						previous = now;
+					}
+					await log(`click-timed ${step.label ?? step.text ?? step.selector} handler=${Math.round(clicked)} first=${Math.round(first)} longest=${Math.round(longest)} at=${Math.round(longestAt)}`);
+					break;
+				}
+				case "drag": {
+					// A drag from an element to the top of another (a folder's heading in the side menu): with the
+					// mouse, or by touch (`touch`) after holding still for `hold` ms; `hold` 0 by touch is a swipe.
+					const from = (await waitFor(step)).getBoundingClientRect();
+					const to = (await waitFor({ selector: step.to, text: step.toText })).getBoundingClientRect();
+					const pointerType = step.touch ? "touch" : "mouse";
+					const at = (x, y) => ({ bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, pointerType, isPrimary: true });
+					const x = from.left + from.width / 2;
+					(await waitFor(step)).dispatchEvent(new PointerEvent("pointerdown", at(x, from.top + from.height / 2)));
+					if (step.hold) await sleep(step.hold);
+					for (const y of [from.top + 10, (from.top + to.top) / 2, to.top + 2]) {
+						window.dispatchEvent(new PointerEvent("pointermove", at(x, y)));
+						await sleep(30);
+					}
+					window.dispatchEvent(new PointerEvent("pointerup", at(x, to.top + 2)));
 					break;
 				}
 				case "still-while-shown": {
@@ -970,11 +1076,29 @@ export async function runDrive(app) {
 					if (read() !== step.value) throw new Error(`style ${step.property}: ${read()}, not ${step.value} (window focused: ${document.hasFocus()}, :focus ${el.matches(":focus")})`);
 					break;
 				}
+				case "no-side-scroll": {
+					// An element must not scroll sideways: it fails naming what reaches past its right edge (the side list scrolled right)
+					// .
+					const el = await waitFor(step);
+					if (el.scrollWidth <= el.clientWidth) break;
+					const edge = el.getBoundingClientRect().left + el.clientWidth;
+					const past = [...el.querySelectorAll("*")]
+						.filter((child) => child.getBoundingClientRect().right > edge + 0.5)
+						.slice(0, 8)
+						.map((child) => `${child.tagName.toLowerCase()}.${[...child.classList].join(".")} right=${Math.round(child.getBoundingClientRect().right - edge)}`);
+					throw new Error(`side scroll: ${el.scrollWidth} > ${el.clientWidth}: ${past.join(", ")}`);
+				}
+				case "sessions-state":
+					// The open conversations as the window holds them: folder, saved file, failure, which one shows.
+					for (const view of app.sessions)
+						await log(`session ${view === app.active ? "*" : "-"} cwd=${view.cwd} path=${view.path ?? ""} ready=${Boolean(view.ready)} error=${view.error ?? ""}`);
+					await log(`banner hidden=${document.getElementById("banner").hidden} text=${document.getElementById("banner").textContent}`);
+					break;
 				case "open-sessions": {
 					// New conversations until `count` are open, each engine ready before the next one starts.
 					// An empty conversation is reused by "New conversation" (lifecycle.js): each one counts as used.
 					for (const view of app.sessions) view.firstMessage ??= "drive";
-					while (document.querySelectorAll("#open-list li").length < step.count) {
+					while (document.querySelectorAll("#session-groups li.open").length < step.count) {
 						document.getElementById("new-session").click();
 						await waitFor({ selector: "#composer[data-starting='true']" });
 						await waitFor({ selector: "#composer[data-starting='false']", timeout: 60000 });
@@ -1051,9 +1175,14 @@ export async function runDrive(app) {
 				}
 				case "close-sessions": {
 					// Closes the first open conversation until `keep` are left, each close finished before the next.
-					for (let open = document.querySelectorAll("#open-list li").length; open > step.keep; open--) {
-						(await waitFor({ selector: "#open-list li .close" })).click();
-						await waitFor({ selector: `#open-list li:nth-child(${open})`, gone: true, timeout: 30000 });
+					for (let open = document.querySelectorAll("#session-groups li.open").length; open > step.keep; open--) {
+						(await waitFor({ selector: "#session-groups li.open .close" })).click();
+						// Open rows are grouped by folder: the count of open rows drops.
+						const until = performance.now() + 30000;
+						while (document.querySelectorAll("#session-groups li.open").length >= open) {
+							if (performance.now() > until) throw new Error(`close-sessions: still ${open} open`);
+							await new Promise((resolve) => setTimeout(resolve, 50));
+						}
 					}
 					break;
 				}

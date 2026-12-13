@@ -215,14 +215,18 @@ const SECRET_FIELD = /^(?:key|access|refresh)$|token|secret|password/i;
  */
 let authCache: { path: string; stamp: string; data: unknown } | undefined;
 
-function readAuthFile(path: string): unknown {
-	let stamp: string;
+function authFileStamp(path: string): string {
 	try {
-		const stat = statSync(path);
-		stamp = `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+		const stat = statSync(path, { bigint: true });
+		return `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 	} catch {
-		return undefined;
+		return "missing";
 	}
+}
+
+function readAuthFile(path: string): unknown {
+	const stamp = authFileStamp(path);
+	if (stamp === "missing") return undefined;
 	if (authCache?.path === path && authCache.stamp === stamp) return authCache.data;
 	let data: unknown;
 	try {
@@ -349,10 +353,70 @@ export function commandEnv(
 
 let lastKnown: Secrets = new Map();
 
+interface KnownSecretsCache {
+	agentDir: string;
+	authStamp: string;
+	keyringKey: string;
+	envKeys: string[];
+	envValues: (string | undefined)[];
+	secrets: Map<string, string>;
+}
+
+let knownCache: KnownSecretsCache | undefined;
+
+function sameEnvSnapshot(
+	env: NodeJS.ProcessEnv,
+	keys: readonly string[],
+	values: readonly (string | undefined)[],
+): boolean {
+	const currentKeys = Object.keys(env);
+	if (currentKeys.length !== keys.length) return false;
+	for (let i = 0; i < currentKeys.length; i++) {
+		const key = currentKeys[i]!;
+		if (key !== keys[i] || env[key] !== values[i]) return false;
+	}
+	return true;
+}
+
+function keyringFingerprint(): string {
+	const creds = keyringCredentials();
+	return creds.length === 0 ? "" : JSON.stringify(creds);
+}
+
 /** The secret values known to Prism, each with what it is: the removed variables' values and the stored keys. */
-export function knownSecrets(env: NodeJS.ProcessEnv = process.env, stored = storedSecrets()): Map<string, string> {
-	const secrets = new Map(stored);
-	for (const { name, reason } of secretVariables(env, stored)) {
+export function knownSecrets(env: NodeJS.ProcessEnv = process.env, stored?: Map<string, string>): Map<string, string> {
+	const useCache = env === process.env && stored === undefined;
+	if (useCache) {
+		const agentDir = getAgentDir();
+		const authStamp = authFileStamp(join(agentDir, "auth.json"));
+		const keyringKey = keyringFingerprint();
+		if (
+			knownCache &&
+			knownCache.agentDir === agentDir &&
+			knownCache.authStamp === authStamp &&
+			knownCache.keyringKey === keyringKey &&
+			sameEnvSnapshot(env, knownCache.envKeys, knownCache.envValues)
+		) {
+			return knownCache.secrets;
+		}
+		const resolvedStored = storedSecrets(agentDir);
+		const secrets = new Map(resolvedStored);
+		for (const { name, reason } of secretVariables(env, resolvedStored)) {
+			const value = env[name];
+			// A socket path or an agent's pid is no secret to mask.
+			if (reason !== "agent" && value && value.length >= MIN_SECRET_LENGTH && !secrets.has(value)) {
+				secrets.set(value, name);
+			}
+		}
+		const envKeys = Object.keys(env);
+		const envValues = envKeys.map((key) => env[key]);
+		knownCache = { agentDir, authStamp, keyringKey, envKeys, envValues, secrets };
+		lastKnown = secrets;
+		return secrets;
+	}
+	const resolvedStored = stored ?? storedSecrets();
+	const secrets = new Map(resolvedStored);
+	for (const { name, reason } of secretVariables(env, resolvedStored)) {
 		const value = env[name];
 		// A socket path or an agent's pid is no secret to mask.
 		if (reason !== "agent" && value && value.length >= MIN_SECRET_LENGTH && !secrets.has(value)) {

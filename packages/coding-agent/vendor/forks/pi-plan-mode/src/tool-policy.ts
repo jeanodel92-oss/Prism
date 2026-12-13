@@ -165,14 +165,6 @@ export function findBlockedPowerShellCommandSegment(
   return segments.find((segment) => !isSafePowerShellSegment(segment, safeSubcommands, workingDirectory));
 }
 
-export function isSafePowerShellCommand(
-  command: string,
-  safeSubcommands: SafeSubcommands = {},
-  workingDirectory?: string,
-) {
-  return findBlockedPowerShellCommandSegment(command, safeSubcommands, workingDirectory) === undefined;
-}
-
 function matchesConfiguredSafeSubcommand(command: string, safeSubcommands: SafeSubcommands) {
   const candidate = command.trimStart();
   return Object.entries(safeSubcommands).some(([configuredCommand, subcommands]) =>

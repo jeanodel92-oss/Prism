@@ -26,7 +26,8 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 import { getAgentDir } from "../config.ts";
 import type { ExtensionContext } from "../core/extensions/types.ts";
@@ -34,6 +35,7 @@ import { checkpointDir } from "./checkpoints.ts";
 import { readGlobalSetting, saveGlobalSetting } from "./global-settings.ts";
 import { hostGit } from "./host-program.ts";
 import { fill, t } from "./i18n/index.ts";
+import { takeProcessLock } from "./process-lock.ts";
 import { realPath } from "./real-path.ts";
 import { type SettingsSection, setSettingsSection, settingsSections } from "./settings-sections.ts";
 
@@ -126,6 +128,66 @@ export interface CommandChangeTracker {
 }
 
 const trackers = new WeakMap<ExtensionContext["sessionManager"], CommandChangeTracker>();
+/** Private Git folders held by live sessions in this process: never pruned while active. */
+const activeGitDirs = new Set<string>();
+
+/**
+ * Removes orphaned `command-git` folders left under `checkpointsRoot` by sessions whose process crashed (SIGKILL,
+ * power loss). A session whose `command-git.lock` is held by a live process, or that is active in this process, is
+ * never touched.
+ */
+export function pruneOrphanCommandGit(checkpointsRoot = join(getAgentDir(), "checkpoints")): void {
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(checkpointsRoot, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		const sessionDir = join(checkpointsRoot, entry.name);
+		const candidate = join(sessionDir, "command-git");
+		if (activeGitDirs.has(candidate)) continue;
+		const lockFile = join(sessionDir, "command-git.lock");
+		let stat: ReturnType<typeof lstatSync> | undefined;
+		try {
+			stat = lstatSync(candidate, { throwIfNoEntry: false });
+		} catch {
+			continue;
+		}
+		if (stat?.isSymbolicLink()) continue;
+		if (!stat) {
+			try {
+				if (lstatSync(lockFile, { throwIfNoEntry: false })?.isFile()) takeProcessLock(lockFile)?.();
+			} catch {
+				// best-effort cleanup of a stray lock file
+			}
+			continue;
+		}
+		if (!stat.isDirectory()) continue;
+		let release: (() => void) | undefined;
+		try {
+			release = takeProcessLock(lockFile);
+		} catch {
+			continue;
+		}
+		if (!release) continue;
+		try {
+			rmSync(candidate, { recursive: true, force: true });
+		} catch {
+			// best-effort cleanup
+		} finally {
+			release();
+		}
+		if (entry.name.startsWith("command-")) {
+			try {
+				rmdirSync(sessionDir);
+			} catch {
+				// keep if anything else lives there
+			}
+		}
+	}
+}
 
 /** The session's tracker, made at its first use. */
 export function commandChangeTracker(ctx: ExtensionContext): CommandChangeTracker {
@@ -202,6 +264,15 @@ function stampOf(path: string): string | undefined {
 	}
 }
 
+async function stampOfAsync(path: string): Promise<string | undefined> {
+	try {
+		const stat = await lstat(path);
+		return `${stat.size}:${stat.mtimeMs}`;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Regular files and links under `root`, by path relative to it, with their size and time; undefined past `limit`
  * files. Links are not followed; the folders of WALK_SKIP are not entered.
@@ -228,6 +299,39 @@ export function walkProject(root: string, limit = MAX_WALK_FILES): Map<string, s
 			if (stamp === undefined) continue;
 			files.set(rel, stamp);
 			if (files.size > limit) return undefined;
+		}
+	}
+	return files;
+}
+
+/**
+ * Asynchronous equivalent of {@link walkProject}: uses `fs/promises` and yields periodically so large projects
+ * outside Git do not block the event loop. Produces the same entries and cutoff as {@link walkProject}.
+ */
+export async function walkProjectAsync(root: string, limit = MAX_WALK_FILES): Promise<Map<string, string> | undefined> {
+	const files = new Map<string, string>();
+	const pending = [""];
+	let steps = 0;
+	while (pending.length > 0) {
+		const dir = pending.pop()!;
+		let entries: Dirent[];
+		try {
+			entries = await readdir(join(root, dir), { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries) {
+			const rel = dir === "" ? entry.name : `${dir}/${entry.name}`;
+			if (entry.isDirectory()) {
+				if (!WALK_SKIP.has(entry.name)) pending.push(rel);
+				continue;
+			}
+			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+			const stamp = await stampOfAsync(join(root, rel));
+			if (stamp === undefined) continue;
+			files.set(rel, stamp);
+			if (files.size > limit) return undefined;
+			if (++steps % 64 === 0) await new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
 		}
 	}
 	return files;
@@ -276,6 +380,8 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 	let cwd = first.cwd;
 	let base = checkpointDir(first.sessionManager) ?? join(getAgentDir(), "checkpoints", `command-${randomUUID()}`);
 	let gitDir = join(base, "command-git");
+	let lockFile = join(base, "command-git.lock");
+	let releaseLock: (() => void) | undefined;
 	let repo: Repo | undefined | null; // null: looked for, none (walk mode)
 	let found: Promise<void> | undefined;
 	let enabled = true;
@@ -317,6 +423,9 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 	};
 
 	const resetPrivate = (found: Repo) => {
+		mkdirSync(base, { recursive: true, mode: 0o700 });
+		activeGitDirs.add(gitDir);
+		releaseLock ??= takeProcessLock(lockFile);
 		rmSync(gitDir, { recursive: true, force: true });
 		mkdirSync(privateObjects(), { recursive: true, mode: 0o700 });
 		hashed = 0;
@@ -463,7 +572,7 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 				const current = repo;
 				result = { kind: "git", snap: await exclusive(() => gitSnapshot(current)) };
 			} else {
-				const files = walkProject(cwd);
+				const files = await walkProjectAsync(cwd);
 				result = files ? { kind: "walk", files } : undefined;
 			}
 		} catch {
@@ -564,6 +673,9 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 			cwd = ctx.cwd;
 			base = checkpointDir(ctx.sessionManager) ?? base;
 			gitDir = join(base, "command-git");
+			lockFile = join(base, "command-git.lock");
+			activeGitDirs.add(gitDir);
+			pruneOrphanCommandGit();
 			enabled = commandChangesEnabled();
 			stopped = undefined;
 			slow = 0;
@@ -679,9 +791,18 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 			afters.clear();
 			if (section && settingsSections().includes(section)) setSettingsSection("command-changes", undefined);
 			const dir = gitDir;
+			const release = releaseLock;
+			releaseLock = undefined;
 			repo = undefined;
 			// After the Git commands still running, before the next session's first one.
-			void exclusive(async () => rmSync(dir, { recursive: true, force: true }));
+			void exclusive(async () => {
+				try {
+					rmSync(dir, { recursive: true, force: true });
+				} finally {
+					activeGitDirs.delete(dir);
+					release?.();
+				}
+			});
 		},
 	};
 	return tracker;

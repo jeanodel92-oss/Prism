@@ -858,7 +858,6 @@ path = [
 	"packages/coding-agent/src/utils/clipboard-command.ts",
 	"packages/coding-agent/src/utils/clipboard-image.ts",
 	"packages/coding-agent/src/utils/clipboard.ts",
-	"packages/coding-agent/src/utils/deprecation.ts",
 	"packages/coding-agent/src/utils/exif-orientation.ts",
 	"packages/coding-agent/src/utils/frontmatter.ts",
 	"packages/coding-agent/src/utils/fs-watch.ts",

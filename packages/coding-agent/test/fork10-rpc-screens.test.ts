@@ -546,6 +546,56 @@ describe("fork.10: the window's screens", () => {
 			expect(existsSync(path)).toBe(false);
 		});
 
+		// the window's side menu exports a saved conversation.
+		it("exports a saved session as HTML or JSONL into a folder, never over a file there", async () => {
+			const { call, harness } = await engine();
+			const path = saved(harness);
+			const folder = join(agentDir, "exports");
+			mkdirSync(folder, { recursive: true });
+			const html = await call<{ path?: string; error?: string }>({
+				type: "sessions_export",
+				path,
+				format: "html",
+				folder,
+			});
+			expect(html.path).toMatch(/\.html$/);
+			expect(readFileSync(html.path as string, "utf8")).toContain("<html");
+			const jsonl = await call<{ path?: string }>({ type: "sessions_export", path, format: "jsonl", folder });
+			expect(readFileSync(jsonl.path as string, "utf8")).toContain("older work");
+			expect(
+				(await call<{ error?: string }>({ type: "sessions_export", path, format: "jsonl", folder })).error,
+			).toBeTruthy();
+			expect(
+				(await call<{ error?: string }>({ type: "sessions_export", path, format: "html", folder: html.path }))
+					.error,
+			).toBeTruthy();
+		});
+
+		// the side menu's marks, shared by the window and the phone.
+		it("keeps the side menu's order, pinned and archived sessions, and lists them", async () => {
+			const { call } = await engine();
+			expect((await call<{ marks: object }>({ type: "sessions_marks" })).marks).toEqual({
+				order: [],
+				pinned: [],
+				archived: [],
+			});
+			await call({ type: "sessions_marks", pinned: ["/a.jsonl", "/a.jsonl"], order: ["/p/b", "/p/a"] });
+			await call({ type: "sessions_marks", archived: ["/b.jsonl"] });
+			const { marks } = await call<{ marks: object }>({ type: "sessions_list", all: true });
+			expect(marks).toEqual({ order: ["/p/b", "/p/a"], pinned: ["/a.jsonl"], archived: ["/b.jsonl"] });
+			await expect(call({ type: "sessions_marks", pinned: [1] })).rejects.toThrow();
+		});
+
+		it("exports into a new folder of its own when none is given, for the phone to read back", async () => {
+			const { call, harness } = await engine();
+			const path = saved(harness);
+			const answer = await call<{ path: string }>({ type: "sessions_export", path, format: "jsonl" });
+			expect(readFileSync(answer.path, "utf8")).toContain("older work");
+			const read = await call<{ eof: boolean }>({ type: "files_read", path: answer.path, offset: 0 });
+			expect(read.eof).toBe(true);
+			rmSync(join(answer.path, ".."), { recursive: true, force: true });
+		});
+
 		it("finds a saved session by its text", async () => {
 			const { call, harness } = await engine();
 			const path = saved(harness);

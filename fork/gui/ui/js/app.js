@@ -7,7 +7,7 @@ import { builtin } from "./builtins.js";
 import { ListBox, Panel } from "./components.js";
 import { Completion } from "./completion.js";
 import { TranscriptSearch } from "./search.js";
-import { clear, h, show, stripAnsi } from "./dom.js";
+import { clear, h, show, showEach, stripAnsi } from "./dom.js";
 import { runDrive } from "./drive.js";
 import { shellQuote } from "./shell-quote.js";
 import { formatCost, formatNumber, setLanguage, t } from "./i18n.js";
@@ -17,7 +17,8 @@ import { Inbox, inboxDot } from "./inbox.js";
 import { sessionStateBody } from "./inspector-screen.js";
 import { WelcomeScene } from "./optics.js";
 import { phoneAttachment, pickOnPhone } from "../phone/pick.js";
-import { uploadToPc } from "../phone/transfer.js";
+import { HOLD } from "../phone/gestures.js";
+import { downloadFromPc, uploadToPc } from "../phone/transfer.js";
 import { Phone } from "../phone/phone.js";
 import { startupUpdateCheck } from "./android-update.js";
 import { linkStatus, mountLinkSettings, pairScreenNotice, showPairScreen } from "./pair-screen.js";
@@ -25,6 +26,8 @@ import { phoneLinkScreen, phoneLinkState, phonesList, revokePhone } from "./phon
 import { androidAppQr } from "./android-app.js";
 import { projectScreen } from "./project-screen.js";
 import { followPointer } from "./light.js";
+import { openMenu } from "./popup-menu.js";
+import { folderRows, groupSessions, isUnfolded, moveFolder, orderGroups, projectLabels } from "./session-groups.js";
 import { SessionView } from "./session.js";
 import { SettingsDialog } from "./settings-dialog.js";
 import { SideMenu } from "./side-menu.js";
@@ -38,6 +41,24 @@ const PHONE_SESSIONS_POLL_MS = 3000;
 const { invoke, Channel } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 const PREFS_KEY = "prism.gui.prefs";
+// The side menu's folders the user folded or unfolded ({ cwd: unfolded }), kept apart from the preferences.
+const FOLDS_KEY = "prism.gui.projectFolds";
+// the folders' order the user dragged, the pinned and the archived sessions (paths).
+const ORDER_KEY = "prism.gui.projectOrder";
+const PINNED_KEY = "prism.gui.pinnedSessions";
+const ARCHIVED_KEY = "prism.gui.archivedSessions";
+// The archived sessions' own heading, folded like a folder's (a key no folder path can be).
+const ARCHIVED_FOLD = "prism:archived";
+
+/** A list kept in the window's storage; empty when none or unreadable. */
+function loadList(key) {
+	try {
+		const list = JSON.parse(localStorage.getItem(key) ?? "[]");
+		return Array.isArray(list) ? list.filter((item) => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
+}
 /** The page's zoom levels (Settings › Window › Text size, and the zoom keys), as a browser steps them. */
 const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
@@ -79,9 +100,20 @@ class App {
 		this.active = undefined;
 		this.prefs = loadPrefs();
 		this.info = undefined;
-		// The saved conversations of `historyCwd`'s folder; undefined while not known for the folder on screen.
+		// The saved conversations of every folder; undefined while not known.
 		this.history = [];
-		this.historyCwd = undefined;
+		try {
+			this.foldChoices = JSON.parse(localStorage.getItem(FOLDS_KEY) ?? "{}") ?? {};
+		} catch {
+			this.foldChoices = {};
+		}
+		// The folders whose whole saved list is shown ("more"), for this run.
+		this.allShown = new Set();
+		this.folderOrder = loadList(ORDER_KEY);
+		this.pinned = new Set(loadList(PINNED_KEY));
+		this.archived = new Set(loadList(ARCHIVED_KEY));
+		// Changed by each of this window's own changes to the marks: a list read before one is not taken over it.
+		this.marksEpoch = 0;
 		this.footerFit = Number.POSITIVE_INFINITY; // how many pinned commands the footer last had room for
 		this.stick = true;
 		// Where the transcript's view was last seen (#seen), to tell the reader's scroll up from the transcript's changes.
@@ -226,7 +258,9 @@ class App {
 	/** The new conversation, listed and shown; undefined when an open one was shown instead or none may start. */
 	async placeSession(path, title, cwd) {
 		const known = path ? this.history?.find((s) => s.path === path) : undefined;
-		cwd ??= known?.cwd ?? this.active?.cwd ?? this.info.cwd;
+		// A conversation whose engine could not start (its folder deleted) passes its folder on to none
+		// a new one from there starts in the default folder.
+		cwd ??= known?.cwd ?? (this.active?.error ? undefined : this.active?.cwd) ?? this.info.cwd;
 		const existing = path ? this.sessions.find((s) => s.path === path) : this.sessions.find((s) => isBlank(s) && s.cwd === cwd);
 		if (existing) {
 			this.activate(existing);
@@ -272,12 +306,9 @@ class App {
 			this.#grow();
 		}
 		this.active = view;
-		// The history is the folder's: switching to a conversation of the same folder keeps it on screen while the
-		// new one's engine starts and cannot list it yet, instead of "no saved sessions".
-		if (changed) {
-			if (view.cwd !== this.historyCwd) this.history = undefined;
-			this.refreshHistory();
-		}
+		// The history covers every folder: it stays on screen while the new conversation's engine starts and
+		// cannot list it yet, instead of "no saved sessions".
+		if (changed) this.refreshHistory();
 		view.lastActive = performance.now();
 		if (view.suspended) this.#wakeShown(view);
 		document.body.classList.remove("sidebar-open");
@@ -355,8 +386,11 @@ class App {
 		view.closed = true;
 		await view.engine.stop().catch(() => {});
 		this.sessions = this.sessions.filter((s) => s !== view);
+		// The one shown last takes its place, never one whose engine could not start while another runs: closing a
+		// conversation showed that failure again each time.
 		if (this.active === view) {
-			if (this.sessions.length) this.activate(this.sessions.at(-1));
+			const next = this.sessions.filter((s) => !s.error).sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0))[0];
+			if (next) this.activate(next);
 			else await this.openSession(undefined);
 		}
 		// Closed, it is listed with the folder's history.
@@ -496,18 +530,297 @@ class App {
 		const source = this.active;
 		if (!source?.engine.alive || !source.state) return;
 		try {
-			const { sessions } = await source.engine.request({ type: "list_sessions" });
+			// Every folder's: the engine reads again only the files that changed (session-list-cache.ts).
+			const epoch = this.marksEpoch;
+			const { sessions, marks } = await source.engine.request({ type: "sessions_list", all: true });
 			if (source !== this.active) return;
+			const marksChanged = marks && epoch === this.marksEpoch && this.#adoptMarks(marks);
 			// Read again on a timer: nothing new, nothing drawn again.
-			if (source.cwd === this.historyCwd && JSON.stringify(sessions) === JSON.stringify(this.history)) return;
+			if (JSON.stringify(sessions) === JSON.stringify(this.history) && !marksChanged) return;
 			this.history = sessions;
-			this.historyCwd = source.cwd;
 		} catch {
 			if (source !== this.active) return;
 			this.history = [];
-			this.historyCwd = source.cwd;
 		}
 		this.render();
+	}
+
+	/** A folder's heading in the side menu: its list folds or unfolds, and stays so (FOLDS_KEY). */
+	#foldProject(cwd, unfolded) {
+		this.foldChoices[cwd] = unfolded;
+		try {
+			localStorage.setItem(FOLDS_KEY, JSON.stringify(this.foldChoices));
+		} catch {
+			// Then for this run only.
+		}
+		this.render();
+	}
+
+	/** A folder's "more" button: all its saved conversations. */
+	#showAllOf(cwd) {
+		this.allShown.add(cwd);
+		this.render();
+	}
+
+	/**
+	 * Keeps one of the side menu's lists (ORDER_KEY, PINNED_KEY, ARCHIVED_KEY) here and in the engine, which shares them
+	 * with every window and the phone (session-marks.ts), then draws the menu again.
+	 */
+	#keep(key, list) {
+		try {
+			localStorage.setItem(key, JSON.stringify([...list]));
+		} catch {
+			// Then for this run only.
+		}
+		this.marksEpoch++;
+		this.render();
+		const marks = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived] };
+		this.#savedSessionsEngine(undefined)
+			.then((engine) => engine.request({ type: "sessions_marks", ...marks }))
+			.catch((error) => this.toast(String(error?.message ?? error), "error"));
+	}
+
+	/**
+	 * The marks the engine keeps, read with the history: they replace this window's (changed on the phone or in another
+	 * window). The first time, marks only this window has (kept before they were shared) go to the engine instead.
+	 * Whether anything changed.
+	 */
+	#adoptMarks(marks) {
+		const local = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived] };
+		const first = !this.marksRead;
+		this.marksRead = true;
+		const empty = (m) => m.order.length + m.pinned.length + m.archived.length === 0;
+		if (first && empty(marks) && !empty(local)) {
+			this.#keep(PINNED_KEY, this.pinned);
+			return false;
+		}
+		if (JSON.stringify(marks) === JSON.stringify(local)) return false;
+		this.folderOrder = marks.order;
+		this.pinned = new Set(marks.pinned);
+		this.archived = new Set(marks.archived);
+		for (const [key, list] of [[ORDER_KEY, marks.order], [PINNED_KEY, marks.pinned], [ARCHIVED_KEY, marks.archived]]) {
+			try {
+				localStorage.setItem(key, JSON.stringify(list));
+			} catch {
+				// Then for this run only.
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * A folder's heading dragged: with the mouse past a few pixels, by
+	 * touch after a long press (a swipe before it scrolls the list as before). It follows the pointer, a line shows where
+	 * it will land, and the order is kept once dropped. A click without a drag folds the folder as before.
+	 */
+	#dragFolder(event, cwd) {
+		if (event.button !== 0) return;
+		const touch = event.pointerType === "touch";
+		const head = event.currentTarget;
+		const startY = event.clientY;
+		const nav = $("session-groups");
+		let target = cwd;
+		const sections = () => [...nav.querySelectorAll(".project-group:not(.archived-group)")];
+		const mark = (y) => {
+			const others = sections();
+			const found = others.find((section) => {
+				const box = section.querySelector(".project-bar").getBoundingClientRect();
+				return y < box.top + box.height / 2;
+			});
+			target = found?.dataset.cwd;
+			for (const section of others) section.classList.toggle("drop-before", section === found);
+			nav.classList.toggle("drop-end", !found);
+		};
+		const begin = () => {
+			this.folderDrag = cwd;
+			head.closest(".project-group")?.classList.add("dragging");
+			document.body.classList.add("dragging-folder");
+		};
+		// By touch: the press held still for HOLD ms, as Android's own long press.
+		let hold = touch ? setTimeout(begin, HOLD) : undefined;
+		const move = (moved) => {
+			if (!this.folderDrag) {
+				if (touch) {
+					if (Math.abs(moved.clientY - startY) > 8) stop();
+					return;
+				}
+				if (Math.abs(moved.clientY - startY) < 5) return;
+				begin();
+			}
+			mark(moved.clientY);
+		};
+		// While a folder is dragged by touch, the list does not scroll under the finger.
+		const still = (touched) => {
+			if (this.folderDrag) touched.preventDefault();
+		};
+		const quiet = (menu) => menu.preventDefault();
+		// On the window: the pointer leaves the heading as soon as it moves.
+		const stop = () => {
+			clearTimeout(hold);
+			hold = undefined;
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", end);
+			window.removeEventListener("pointercancel", end);
+			window.removeEventListener("touchmove", still);
+			head.removeEventListener("contextmenu", quiet);
+		};
+		const end = () => {
+			stop();
+			if (!this.folderDrag) return;
+			document.body.classList.remove("dragging-folder");
+			nav.classList.remove("drop-end");
+			// The click that ends a drag does not fold the folder.
+			this.draggedAt = performance.now();
+			this.folderDrag = undefined;
+			const shown = sections().map((section) => section.dataset.cwd);
+			if (target !== cwd) {
+				this.folderOrder = moveFolder(this.folderOrder, shown, cwd, target);
+				this.#keep(ORDER_KEY, this.folderOrder);
+			} else this.render();
+			for (const section of sections()) section.classList.remove("drop-before", "dragging");
+		};
+		window.addEventListener("pointermove", move);
+		window.addEventListener("pointerup", end);
+		window.addEventListener("pointercancel", end);
+		window.addEventListener("touchmove", still, { passive: false });
+		// Android reports the long press as a context menu too.
+		if (touch) head.addEventListener("contextmenu", quiet);
+	}
+
+	/** An engine that can act on saved sessions (sessions_*) other than `path`'s own; waits a little for one to start. */
+	async #savedSessionsEngine(path) {
+		for (let tries = 0; tries < 150; tries++) {
+			const view = this.sessions.find((s) => s.ready && s.engine.alive && s.path !== path);
+			if (view) return view.engine;
+			await new Promise((done) => setTimeout(done, 200));
+		}
+		throw new Error(t("engineGone"));
+	}
+
+	/** A session's "…" in the side menu: `view` when it is open here, `saved` its history entry. */
+	#sessionMenu(anchor, { view, saved, title }) {
+		const path = view?.path ?? saved?.path;
+		const cwd = view?.cwd ?? saved?.cwd;
+		const archived = Boolean(path) && this.archived.has(path) && !view;
+		const run = (work) => (...args) => work(...args).catch((error) => this.toast(String(error?.message ?? error), "error"));
+		// On the PC, into a folder chosen with the system's picker. On the phone, the PC writes it in a folder of its own
+		// and the phone brings it to its Downloads (phone/transfer.js).
+		const exportAs = (format) => run(async () => {
+			const remote = Boolean(this.info?.remote);
+			const folder = remote ? undefined : await invoke("pick_folder", { start: cwd || this.info?.home });
+			if (!remote && !folder) return;
+			const engine = await this.#savedSessionsEngine(undefined);
+			const answer = await engine.request({ type: "sessions_export", path, format, ...(folder ? { folder } : {}) });
+			if (answer.error) this.toast(answer.error, "warning");
+			else if (!remote) this.toast(t("exported", answer.path), "info", { sticky: true });
+			else this.toast(t("downloadSaved", await downloadFromPc({ request: (command) => engine.request(command), path: answer.path })));
+		});
+		const exportItem = {
+			id: "export",
+			label: t("sessionExport"),
+			items: [
+				{ id: "export-jsonl", label: "JSONL", run: exportAs("jsonl") },
+				{ id: "export-html", label: "HTML", run: exportAs("html") },
+			],
+		};
+		const remove = {
+			id: "delete",
+			label: t("sessionDelete"),
+			danger: true,
+			ask: {
+				text: t("sessionDeleteAsk", title),
+				confirm: t("sessionDelete"),
+				danger: true,
+				run: run(async () => {
+					if (view) await this.closeSession(view);
+					const engine = await this.#savedSessionsEngine(path);
+					const answer = await engine.request({ type: "sessions_delete", path });
+					if (answer.error) {
+						this.toast(answer.error, "warning");
+						return;
+					}
+					this.toast(t(answer.method === "trash" ? "sessionsTrash" : "sessionsGone"));
+					if (this.pinned.delete(path)) this.#keep(PINNED_KEY, this.pinned);
+					if (this.archived.delete(path)) this.#keep(ARCHIVED_KEY, this.archived);
+					this.refreshHistory();
+				}),
+			},
+		};
+		const unarchive = () => {
+			this.archived.delete(path);
+			this.#keep(ARCHIVED_KEY, this.archived);
+		};
+		// Drawn open while its menu is (the button's aria-expanded): a redraw meanwhile keeps the row as it is.
+		this.menuFor = path;
+		const closed = () => {
+			if (this.menuFor === path) this.menuFor = undefined;
+			this.render();
+		};
+		if (archived) return openMenu(anchor, [{ id: "unarchive", label: t("sessionUnarchive"), run: unarchive }, exportItem, "-", remove].filter(Boolean), closed);
+		const pinned = this.pinned.has(path);
+		openMenu(
+			anchor,
+			[
+				{
+					id: "pin",
+					label: t(pinned ? "sessionUnpin" : "sessionPin"),
+					run: () => {
+						if (pinned) this.pinned.delete(path);
+						else this.pinned.add(path);
+						this.#keep(PINNED_KEY, this.pinned);
+					},
+				},
+				exportItem,
+				{
+					id: "rename",
+					label: t("sessionRename"),
+					ask: {
+						text: t("sessionRenameAsk"),
+						field: t("sessionRenameAsk"),
+						value: view?.state?.sessionName ?? saved?.name ?? title,
+						confirm: t("sessionRename"),
+						run: run(async (name) => {
+							if (view?.ready && view.engine.alive) return view.rename(name);
+							const engine = await this.#savedSessionsEngine(undefined);
+							const answer = await engine.request({ type: "sessions_rename", path, name });
+							if (answer.error) this.toast(answer.error, "warning");
+							else this.toast(t("sessionNameSet", name));
+							await this.refreshHistory();
+						}),
+					},
+				},
+				{
+					id: "fork",
+					label: t("sessionFork"),
+					run: run(async () => {
+						if (view) this.activate(view);
+						else await this.openSession(path);
+						const shown = this.sessions.find((s) => s.path === path) ?? this.active;
+						for (let tries = 0; tries < 150 && !shown.ready; tries++) await new Promise((done) => setTimeout(done, 200));
+						if (shown.ready) await builtin("fork")(shown);
+					}),
+				},
+				"-",
+				{
+					id: "archive",
+					label: t("sessionArchive"),
+					ask: {
+						text: t("sessionArchiveAsk", title),
+						confirm: t("sessionArchive"),
+						run: run(async () => {
+							if (view) await this.closeSession(view);
+							this.archived.add(path);
+							this.pinned.delete(path);
+							this.#keep(PINNED_KEY, this.pinned);
+							this.#keep(ARCHIVED_KEY, this.archived);
+							this.toast(t("sessionArchived"));
+						}),
+					},
+				},
+				remove,
+			].filter(Boolean),
+			closed,
+		);
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -1144,8 +1457,28 @@ class App {
 
 		// Sidebar: the conversations' view (the search view finds the others); the other views follow the conversation
 		// on screen.
-		const openRows = [];
-		for (const s of this.sessions) {
+		// The conversations grouped by project folder: each folder's open ones,
+		// then its saved ones; the saved list covers every folder (refreshHistory).
+		// each session has a "…" menu (#sessionMenu); none for one never saved.
+		const menuButton = (entry) =>
+			entry.path
+				? h("button", {
+						type: "button",
+						class: "ghost icon session-more",
+						"aria-label": `${t("sessionActions")} ${entry.title}`,
+						"aria-haspopup": "menu",
+						"aria-expanded": entry.path === this.menuFor ? "true" : undefined,
+						title: t("sessionActions"),
+						text: "⋯",
+						onclick: (event) => this.#sessionMenu(event.currentTarget, entry),
+					})
+				: undefined;
+		// A title is one line, cut long before the menu's width: a pasted page as a first message is not laid out whole
+		// at each redraw (folding a folder froze the window).
+		const short = (text) => String(text).split("\n", 1)[0].slice(0, 160);
+		const day = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { day: "numeric", month: "short" });
+		const pinMark = (pinned) => (pinned ? [h("span", { class: "pin-mark", title: t("pinned"), "aria-label": t("pinned") })] : []);
+		const openRow = (s, pinned) => {
 			// Open on a phone and not running here: the phone's (its engine runs for it).
 			const mark = s.suspended && s.onPhone
 				? "phone"
@@ -1158,16 +1491,18 @@ class App {
 						: s.streaming
 							? "half"
 							: "full";
-			const item = h(
+			return h(
 				"li",
-				{ class: s === this.active ? "current" : "" },
+				{ class: s === this.active ? "open current" : "open" },
 				h(
 					"button",
 					{ type: "button", class: "session-link", "aria-current": s === this.active ? "true" : undefined, onclick: () => this.activate(s) },
 					h("span", { class: `state ${mark}`, "aria-hidden": "true", title: mark === "phone" ? t("openOnPhone") : s.suspended ? t("asleep") : undefined }),
-					h("span", { class: "label", text: s.title }),
+					h("span", { class: "label", text: short(s.title) }),
+					...pinMark(pinned),
 					...inboxDot(this.inbox.kindOf(s)),
 				),
+				menuButton({ view: s, path: savedAt.has(s.path) ? s.path : undefined, title: short(s.title) }),
 				h("button", {
 					type: "button",
 					class: "ghost icon close",
@@ -1177,30 +1512,114 @@ class App {
 					onclick: () => this.closeSession(s),
 				}),
 			);
-			openRows.push(item);
-		}
-		show($("open-list"), openRows, this.sessions);
-		const historyRows = [];
-		const openPaths = new Set(this.sessions.map((s) => s.path));
-		const past = (this.history ?? []).filter((s) => !openPaths.has(s.path));
-		if (past.length === 0 && this.history) historyRows.push(h("li", { class: "muted", text: t("noHistory") }));
-		for (const s of past.slice(0, 200)) {
-			const when = new Date(s.modified);
-			historyRows.push(
+		};
+		const pastRow = (s, pinned) => {
+			const title = short(s.name || s.firstMessage || t("untitled"));
+			return h(
+				"li",
+				{ class: "past" },
 				h(
-					"li",
-					{},
-					h(
-						"button",
-						{ type: "button", class: "session-link", title: s.path, onclick: () => this.openSession(s.path) },
-						h("span", { class: "label", text: s.name || s.firstMessage || t("untitled") }),
-						h("span", { class: "meta", text: when.toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "short" }) }),
-					),
+					"button",
+					{ type: "button", class: "session-link", title: s.path, onclick: () => this.openSession(s.path) },
+					h("span", { class: "label", text: title }),
+					...pinMark(pinned),
+					h("span", { class: "meta", text: day.format(new Date(s.modified)) }),
 				),
+				menuButton({ saved: s, path: s.path, title }),
+			);
+		};
+		const openPaths = new Set(this.sessions.map((s) => s.path));
+		const archivedPast = (this.history ?? []).filter((s) => this.archived.has(s.path) && !openPaths.has(s.path));
+		const past = (this.history ?? []).filter((s) => !openPaths.has(s.path) && !this.archived.has(s.path));
+		const savedAt = new Map((this.history ?? []).map((s) => [s.path, s.modified]));
+		const groups = orderGroups(
+			groupSessions(this.sessions, past, (path) => savedAt.get(path)),
+			this.folderOrder,
+		);
+		const labels = projectLabels(
+			groups.map((g) => g.cwd),
+			this.info?.home,
+		);
+		const activeCwd = view?.cwd ?? this.info?.cwd;
+		// What each section's listeners act on (its open sessions), for showEach.
+		const owners = [];
+		const groupNodes = groups.map((group) => {
+			owners.push(group.open);
+			const unfolded = isUnfolded(group, this.foldChoices, activeCwd);
+			const name = group.cwd ? labels.get(group.cwd) : t("noFolder");
+			const head = h(
+				"button",
+				{
+					type: "button",
+					class: "project-head",
+					"aria-expanded": String(unfolded),
+					title: group.cwd ? `${group.cwd}\n${t("folderDragHelp")}` : undefined,
+					onpointerdown: (event) => this.#dragFolder(event, group.cwd),
+					// a click leaves the keyboard focus where it was (Tab still reaches the heading). Taking
+					// it while the fold redrew the list cost a ~190 ms frame in WebKitGTK on a 2880 × 1800 screen (bench-side-fold).
+					onmousedown: (event) => event.preventDefault(),
+					onclick: () => {
+						if (performance.now() - (this.draggedAt ?? 0) < 300) return;
+						this.#foldProject(group.cwd, !unfolded);
+					},
+				},
+				h("span", { class: "chevron", "aria-hidden": "true" }),
+				h("span", { class: "label", text: name }),
+			);
+			// a new session in this folder, as Claude Code's "+".
+			const add = group.cwd
+				? h("button", {
+						type: "button",
+						class: "ghost icon project-add",
+						"aria-label": t("newSessionIn", name),
+						title: t("newSessionIn", group.cwd),
+						text: "+",
+						onclick: () => this.openSession(undefined, undefined, group.cwd),
+					})
+				: undefined;
+			const bar = h("div", { class: "project-bar" }, head, add);
+			if (!unfolded) return h("section", { class: "project-group folded", "data-cwd": group.cwd }, bar);
+			const { rows: entries, more } = folderRows(group, this.pinned, this.allShown.has(group.cwd));
+			const rows = entries.map((entry) => (entry.kind === "open" ? openRow(entry.item, entry.pinned) : pastRow(entry.item, entry.pinned)));
+			if (more > 0)
+				rows.push(
+					h(
+						"li",
+						{ class: "more" },
+						h("button", { type: "button", class: "session-link ghost", onclick: () => this.#showAllOf(group.cwd) }, h("span", { class: "label", text: t("moreSessions", more) })),
+					),
+				);
+			return h("section", { class: "project-group", "data-cwd": group.cwd }, bar, h("ul", { class: "session-list" }, ...rows));
+		});
+		if (past.length === 0 && archivedPast.length === 0 && this.history) {
+			groupNodes.push(h("p", { class: "muted", text: t("noHistory") }));
+			owners.push([]);
+		}
+		// The archived sessions, last, folded until opened.
+		if (archivedPast.length) {
+			const unfolded = this.foldChoices[ARCHIVED_FOLD] === true;
+			const head = h(
+				"button",
+				{
+					type: "button",
+					class: "project-head",
+					"aria-expanded": String(unfolded),
+					onmousedown: (event) => event.preventDefault(),
+					onclick: () => this.#foldProject(ARCHIVED_FOLD, !unfolded),
+				},
+				h("span", { class: "chevron", "aria-hidden": "true" }),
+				h("span", { class: "label", text: t("archivedSessions", archivedPast.length) }),
+			);
+			const bar = h("div", { class: "project-bar" }, head);
+			owners.push([]);
+			groupNodes.push(
+				unfolded
+					? h("section", { class: "project-group archived-group" }, bar, h("ul", { class: "session-list" }, ...archivedPast.map((s) => pastRow(s, false))))
+					: h("section", { class: "project-group archived-group folded" }, bar),
 			);
 		}
-
-		show($("history-list"), historyRows);
+		// Not while a folder is dragged: its heading holds the pointer. Folder by folder: folding one redraws that one only.
+		if (!this.folderDrag) showEach($("session-groups"), groupNodes, owners);
 		this.sideMenu.update();
 
 		// Model and reasoning: what the turn will use, each a button that opens its picker.

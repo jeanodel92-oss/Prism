@@ -1,0 +1,17 @@
+[
+	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
+	{ "do": "wait", "selector": "#session-groups .project-group .project-head", "text": "alpha", "sidebar": true, "why": "every project's saved conversations, grouped by folder" },
+	{ "do": "wait", "selector": "#session-groups .project-group.folded .project-head[aria-expanded='false']", "text": "beta", "sidebar": true, "why": "a folder without an open conversation starts folded" },
+	{ "do": "wait", "selector": "#session-groups .project-group .project-head", "text": "x/same", "sidebar": true, "why": "two folders with the same name show their parent" },
+	{ "do": "click", "selector": "#session-groups .project-head", "text": "alpha", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups .project-group li.past .session-link", "text": "Alpha 12", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.more .session-link", "text": "4 more", "sidebar": true, "why": "eight saved conversations, then the rest behind a button" },
+	{ "do": "shot", "name": "groups" },
+	{ "do": "click", "selector": "#session-groups li.more .session-link", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.past .session-link", "text": "Alpha 2", "sidebar": true, "why": "the oldest, behind the button" },
+	{ "do": "absent", "selector": "#session-groups li.more" },
+	{ "do": "click", "selector": "#session-groups .project-head", "text": "alpha", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups .project-group.folded .project-head", "text": "alpha", "sidebar": true },
+	{ "do": "shot", "name": "folded" },
+	{ "do": "quit" }
+]

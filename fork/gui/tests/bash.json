@@ -36,9 +36,9 @@
 
 	{ "do": "click", "selector": "#new-session", "why": "reopened from the file: the order the engine recorded", "sidebar": true },
 	{ "do": "wait", "selector": "#welcome" },
-	{ "do": "click", "selector": "#open-list li:not(.current) .close", "sidebar": true },
-	{ "do": "wait", "selector": "#history-list .session-link", "sidebar": true },
-	{ "do": "click", "selector": "#history-list .session-link", "sidebar": true },
+	{ "do": "click", "selector": "#session-groups li.open:not(.current) .close", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.past .session-link", "sidebar": true },
+	{ "do": "click", "selector": "#session-groups li.past .session-link", "sidebar": true },
 	{ "do": "wait", "selector": ".tool.user-bash.excluded .tool-state", "text": "(exit 3)" },
 	{ "do": "wait", "selector": ".transcript > :last-child.user-bash .tool-output", "text": "during" },
 	{ "do": "shot", "name": "u2-reloaded" },

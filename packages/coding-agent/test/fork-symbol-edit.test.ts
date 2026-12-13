@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { insertNear, replaceSymbol, resolveSymbol } from "../src/fork/symbol-edit/apply.ts";
-import { formatOutline, outlineOf, type SymbolInfo } from "../src/fork/symbol-edit/outline.ts";
+import { insertNear, leadingStart, replaceSymbol, resolveSymbol } from "../src/fork/symbol-edit/apply.ts";
+import {
+	formatOutline,
+	outlineOf,
+	overrideTreeSitterWasmDir,
+	type SymbolInfo,
+} from "../src/fork/symbol-edit/outline.ts";
 import { gateToolName, isFileWriteTool } from "../src/fork/symbol-edit/tool-names.ts";
 
 async function paths(file: string, content: string): Promise<string[]> {
@@ -87,6 +92,24 @@ describe("symbol outline", () => {
 		expect(await outlineOf("a.txt", "hello")).toBeUndefined();
 		expect(formatOutline("a.ts", { language: "typescript", symbols: [], errorRows: [] }, 1)).toContain("No symbols");
 	});
+
+	it("evicts rejected runtime and grammar promises so a subsequent retry succeeds", async () => {
+		try {
+			// Runtime load failure must not poison subsequent calls.
+			overrideTreeSitterWasmDir("/nonexistent-prism-wasm-dir", true);
+			await expect(outlineOf("a.ts", "export function ok() {}")).rejects.toThrow();
+			overrideTreeSitterWasmDir(undefined, false);
+			expect(await paths("a.ts", "export function ok() {}")).toEqual(["function ok 1-1"]);
+
+			// Grammar load failure (with runtime already loaded) must not poison subsequent calls.
+			overrideTreeSitterWasmDir("/nonexistent-prism-wasm-dir", false);
+			await expect(outlineOf("a.py", "def ok():\n    pass\n")).rejects.toThrow();
+			overrideTreeSitterWasmDir(undefined, false);
+			expect(await paths("a.py", "def ok():\n    pass\n")).toEqual(["function ok 1-2"]);
+		} finally {
+			overrideTreeSitterWasmDir(undefined, false);
+		}
+	});
 });
 
 describe("symbol edits", () => {
@@ -159,6 +182,20 @@ describe("symbol edits", () => {
 		expect(before.lines.slice(0, 4)).toEqual(["class A {", "  first() {}", "", "  // Says hi."]);
 		const end = insertNear(src, undefined, "after", "function z() {}", "c");
 		expect(end.lines.slice(-3)).toEqual(["", "function z() {}", ""]);
+	});
+
+	it("leadingStart recognizes standalone block-comment closing lines and ignores code starting with '*'", () => {
+		const blockComment = ["/**", "  doc without leading stars", "*/", "export function f() {}"];
+		expect(leadingStart(blockComment, 3, "c")).toBe(0);
+
+		const blockWithBlank = ["/*", " * line one", "", " * line two", " */", "function g() {}"];
+		expect(leadingStart(blockWithBlank, 5, "c")).toBe(0);
+
+		const multContinuation = ["const total = a", "  * factor;", "function h() {}"];
+		expect(leadingStart(multContinuation, 2, "c")).toBe(2);
+
+		const deref = ["*ptr = 1;", "void k(void) {}"];
+		expect(leadingStart(deref, 1, "c")).toBe(1);
 	});
 });
 

@@ -104,6 +104,12 @@ export class ClaudeProcess {
 				CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
 				// A call can wait for the user's approval: no MCP timeout of its own.
 				MCP_TOOL_TIMEOUT: String(24 * 60 * 60 * 1000),
+				// Nor the idle limit: a silent call is dropped after 300 s otherwise (measured on 2.1.341), and the model's
+				// next call then arrives before Prism expects it.
+				CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
+				// Name the client: print mode reports `sdk-cli` otherwise, which uses the subscription's 5-hour window
+				// about twice as fast for the same tokens.
+				CLAUDE_CODE_ENTRYPOINT: "prism",
 			},
 			stdio: ["pipe", "pipe", "pipe"],
 		});

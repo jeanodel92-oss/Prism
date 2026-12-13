@@ -38,11 +38,6 @@ export function unique(values: string[]) {
   return Array.from(new Set(values));
 }
 
-export function filterAvailableSelectedToolNames(names: string[], tools: ToolInfo[]) {
-  const availableNames = new Set(tools.filter(canSelectToolInPlanMode).map((tool) => tool.name));
-  return unique(names.filter((name) => availableNames.has(name)));
-}
-
 export function defaultPlanModeToolNames(tools: ToolInfo[], configuredNames: string[] | undefined) {
   if (configuredNames !== undefined) return unique(configuredNames);
   return tools.filter((tool) => isBuiltinTool(tool) && SAFE_BUILTIN_PLAN_TOOLS.has(tool.name)).map((tool) => tool.name);

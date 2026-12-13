@@ -1099,6 +1099,15 @@ describe("fork: the file tools, with reading limited to the project", () => {
 		expect(questions).toHaveLength(5);
 		expect(await call(harness, "read", { path: join(agentDir, "skills/demo/SKILL.md") })).toContain("skill-text");
 		expect(await call(harness, "read", { path: getReadmePath() })).not.toContain("outside what the agent may read");
+		// the skills of the packages installed there, git or npm, which the system prompt lists.
+		file(".pi/agent/git/github.com/user/skill/SKILL.md", "git-skill");
+		file(".pi/agent/npm/node_modules/skill/skills/x/SKILL.md", "npm-skill");
+		expect(await call(harness, "read", { path: join(agentDir, "git/github.com/user/skill/SKILL.md") })).toContain(
+			"git-skill",
+		);
+		expect(
+			await call(harness, "read", { path: join(agentDir, "npm/node_modules/skill/skills/x/SKILL.md") }),
+		).toContain("npm-skill");
 		expect(questions).toHaveLength(5);
 	});
 

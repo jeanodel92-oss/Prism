@@ -11,11 +11,6 @@ export interface DiagnosticRoute {
   files: string[];
 }
 
-export interface SingleFileRoute {
-  adapter: LspServerAdapter;
-  reason: string;
-}
-
 export interface DiagnosticRouteParams {
   root?: string;
   paths?: string[];

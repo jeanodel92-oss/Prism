@@ -365,12 +365,6 @@ export function reportedRepositories(): Array<{ folder: string; reasons: string 
 	return [...reported].map(([folder, reasons]) => ({ folder, reasons }));
 }
 
-/** Tests only. */
-export function resetReportedRepositories(): void {
-	reported.clear();
-	unseen = [];
-}
-
 /**
  * The repositories that were not under the layout's treatment for the whole command, with what in them would run,
  * and the folders that became unreadable; undefined when none needs the user. A repository is skipped only when the

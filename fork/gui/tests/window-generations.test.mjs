@@ -183,10 +183,14 @@ test("the completion asks once for quick edits and stops the search it no longer
 
 test("the scene keeps one animation loop when it is shown again before its stopped frame ran", () => {
 	const random = Math.random;
-	const globals = Object.fromEntries(["window", "document", "ResizeObserver", "requestAnimationFrame", "getComputedStyle"].map((name) => [name, globalThis[name]]));
+	const globals = Object.fromEntries(["window", "document", "ResizeObserver", "requestAnimationFrame", "getComputedStyle", "MutationObserver"].map((name) => [name, globalThis[name]]));
 	try {
 		const frames = [];
-		const layer = (name) => ({ classList: [name], style: {} });
+		globalThis.MutationObserver = class {
+			observe() {}
+		};
+		// An empty layer for scene-raster.js, never made into a bitmap here.
+		const layer = (name) => ({ classList: [name], style: {}, childNodes: [], clientWidth: 0, clientHeight: 0, getAttribute: () => null });
 		const dust = { classList: ["ps-dust"], style: {}, getContext: () => ({ setTransform() {}, clearRect() {}, beginPath() {}, arc() {}, fill() {} }) };
 		const svg = { setAttribute() {} };
 		const art = {
@@ -200,7 +204,7 @@ test("the scene keeps one animation loop when it is shown again before its stopp
 		const container = { clientWidth: 1600, clientHeight: 900, dataset: {}, classList: { toggle() {} } };
 		container.querySelector = (selector) => (selector === ".prism-scene" ? art : selector === ".eclipse-scene" ? null : canvas);
 		globalThis.window = { innerWidth: 1600, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, PrismOptics: { create: () => 1 } };
-		globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance: "dark" } }, addEventListener() {} };
+		globalThis.document = { hidden: false, hasFocus: () => true, documentElement: { dataset: { appearance: "dark" }, style: { cssText: "" } }, addEventListener() {} };
 		globalThis.ResizeObserver = class {
 			observe() {}
 		};

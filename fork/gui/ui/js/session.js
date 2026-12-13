@@ -476,6 +476,12 @@ export class SessionView {
 		this.acted = true;
 		const command = /^\/([^\s]+)/.exec(message)?.[1];
 		const args = command ? message.slice(command.length + 1).trim() : "";
+		// The engine reloads its resources by itself too (/skills when it closes, a module's own reload): a command it
+		// gained since the list was read is read again before being refused.
+		if (command && !builtin(command) && !this.commands.some((c) => c.name === command)) {
+			const fresh = await this.engine.request({ type: "get_commands" }).catch(() => undefined);
+			if (fresh) this.commands = offered(fresh.commands);
+		}
 		const listed = command && this.commands.find((c) => c.name === command);
 		// Always-on shipped factories have "inline" provenance; optional shipped modules have "builtin".
 		const integrated = ["builtin", "inline"].includes(listed?.sourceInfo?.source);

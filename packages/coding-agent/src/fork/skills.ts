@@ -8,7 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { getAgentDir } from "../config.ts";
+import { CONFIG_DIR_NAME, getAgentDir } from "../config.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../core/extensions/types.ts";
 import { DefaultPackageManager, type ResolvedResource } from "../core/package-manager.ts";
 import { type PackageSource, SettingsManager } from "../core/settings-manager.ts";
@@ -17,13 +17,14 @@ import { isLocalPath, resolvePath } from "../utils/paths.ts";
 import { fill, t } from "./i18n/index.ts";
 import { nativeChoices } from "./native-choice.ts";
 import { setSettingsSection } from "./settings-sections.ts";
+import { downloadSkill, skillExists, skillFileUrl, writeSkill } from "./skill-url.ts";
 
 const SKILLS_HELP = [
 	"A skill is a set of instructions for one kind of task. The model sees the name and description of each skill that is on, and reads the rest only when a task calls for it.",
 ];
-const SOURCE_HINT = "npm:name, git:github.com/user/repo, a URL or a local folder";
+const SOURCE_HINT = "npm:name, git:github.com/user/repo, a URL (of a repository or a SKILL.md file) or a local folder";
 const NO_SKILL =
-	"{0} is installed, but Prism found no skill in it: skills go in its skills folder, or where the pi key of its package.json says. Remove it?";
+	"{0} is installed, but Prism found no skill in it: skills go in its skills folder, at its root as a single SKILL.md, or where the pi key of its package.json says. Remove it?";
 // shown before a package is installed or updated (docs/packages.md says the same).
 const THIRD_PARTY_WARNING =
 	"A package can run extension code on your machine, and bring skills that ask the model to run programs. Install or update only a source you have reviewed and trust.";
@@ -195,6 +196,37 @@ export default function skillsExtension(pi: ExtensionAPI) {
 					continue;
 				}
 				ctx.ui.notify(fill("Installing {0}…", source));
+				// the address of a SKILL.md file, downloaded into the skills folder.
+				const fileUrl = skillFileUrl(source);
+				if (fileUrl) {
+					const skillsDir = local ? join(ctx.cwd, CONFIG_DIR_NAME, "skills") : join(agentDir, "skills");
+					try {
+						const skill = await downloadSkill(fileUrl, skillsDir);
+						if (
+							skillExists(skill) &&
+							!(await ctx.ui.confirm(
+								t("Replace this skill?"),
+								fill("A skill named {0} is already in {1}.", skill.name, skillsDir),
+							))
+						) {
+							ctx.ui.notify(t("Nothing was installed."));
+							continue;
+						}
+						writeSkill(skill);
+						changed = true;
+						ctx.ui.notify(fill("Installed the skill {0} in {1}.", skill.name, skillsDir));
+					} catch (error) {
+						ctx.ui.notify(
+							fill(
+								"{0} could not be installed: {1}",
+								source,
+								error instanceof Error ? error.message : String(error),
+							),
+							"error",
+						);
+					}
+					continue;
+				}
 				try {
 					await packages.installAndPersist(source, { local });
 					await settings.flush();

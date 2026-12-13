@@ -229,10 +229,10 @@ export default function (pi: ExtensionAPI) {
 		turn = index.reduce((max, entry) => Math.max(max, entry.turn), 0);
 		for (const at of skipped.keys()) turn = Math.max(turn, at);
 		// Never a backup's name again, even one an index no longer lists.
-		seq = Math.max(
-			index.reduce((max, entry) => Math.max(max, entry.seq), 0),
-			...readdirSync(dir).map((name) => Number(/^(\d+)\.snap$/.exec(name)?.[1] ?? 0)),
-		);
+		seq = index.reduce((max, entry) => Math.max(max, entry.seq), 0);
+		for (const name of readdirSync(dir)) {
+			seq = Math.max(seq, Number(/^(\d+)\.snap$/.exec(name)?.[1] ?? 0));
+		}
 		revision = randomUUID();
 		panels.set(ctx.sessionManager, {
 			snapshot: () => ({ turns: turnSummary() }),
@@ -507,7 +507,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (busy(ctx)) return;
 			const read = () => ({
-				value: index.length > 0 ? Math.max(...index.map((entry) => entry.turn)) : 0,
+				value: index.reduce((max, entry) => Math.max(max, entry.turn), 0),
 				version: revision,
 			});
 			const confirmed = await confirmCurrent(

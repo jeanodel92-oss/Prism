@@ -27,7 +27,6 @@
 	"packages/coding-agent/src/extensions/mcp/index.ts": 1,
 	"packages/coding-agent/src/fork/autocomplete.ts": 1,
 	"packages/coding-agent/src/fork/capabilities.ts": 1,
-	"packages/coding-agent/src/fork/checkpoints.ts": 2,
 	"packages/coding-agent/src/fork/child-process.ts": 1,
 	"packages/coding-agent/src/fork/claude-code/provider.ts": 2,
 	"packages/coding-agent/src/fork/doctor.ts": 1,

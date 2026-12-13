@@ -94,6 +94,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	}
 	if (value.type !== "user") return;
 	const text = value.message.content.map((block) => (block.type === "text" ? block.text : `[${block.type}]`)).join("\n");
-	log({ pid: process.pid, args, text });
+	log({
+		pid: process.pid,
+		args,
+		text,
+		idleTimeout: process.env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT,
+		entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT,
+	});
 	busy = busy.then(() => turn(text));
 });

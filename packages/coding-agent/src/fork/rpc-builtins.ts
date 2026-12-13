@@ -50,6 +50,9 @@
  * `sandbox_get`, `sandbox_set {setting, value}`, `sandbox_list {setting, action, text, key?, where?}`, `sandbox_check` →
  * `{state, error?}` (the settings of /settings › Permissions & sandbox as data, sandbox-panel.ts).
  * `sessions_list {all?}` → `{current, sessions}`, `sessions_search {query, all?}` → `{hits}`, `sessions_rename {path, name}`, `sessions_delete {path}` → `{method?, error?}`,
+ * `sessions_export {path, format: "html" | "jsonl", folder?}` → `{path?, error?}` (a saved session into a folder, never over a file
+ * there; without a folder, a new temporary one, for the phone to download), `sessions_marks {order?, pinned?, archived?}` →
+ * `{marks}` (the side menu's folder order, pinned and archived sessions, session-marks.ts; `sessions_list` carries them too),
  * `schedule_get`, `schedule_preview {form}`, `schedule_create {form, fingerprint}`, `schedule_pause {task, paused}`, `schedule_remove {task}` →
  * `{state, summary?, fingerprint?, error?}` (/schedule as data, schedule-command.ts; `schedule_create` creates only the
  * task of the preview whose `fingerprint` it sends),
@@ -69,7 +72,9 @@ import { Container, type EditorComponent, type TUI } from "@earendil-works/pi-tu
 import { APP_NAME, getSessionsDir } from "../config.ts";
 import type { AgentSession } from "../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
+import { exportFromFile } from "../core/export-html/index.ts";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../core/session-cwd.ts";
+import { exportSessionToJsonl } from "../core/session-export.ts";
 import { CURRENT_SESSION_VERSION, loadEntriesFromFile, SessionManager } from "../core/session-manager.ts";
 import { ProjectTrustStore } from "../core/trust-manager.ts";
 import { keyDisplayText } from "../modes/interactive/components/keybinding-hints.ts";
@@ -77,7 +82,13 @@ import { deleteSessionFile, SessionSelectorComponent } from "../modes/interactiv
 import { TreeSelectorComponent } from "../modes/interactive/components/tree-selector.ts";
 import { TrustSelectorComponent } from "../modes/interactive/components/trust-selector.ts";
 import { type ShareLoader, shareSession } from "../modes/interactive/session-share.ts";
-import { getLanguageFromPath, highlightCode } from "../modes/interactive/theme/theme.ts";
+import {
+	getLanguageFromPath,
+	getTerminalTheme,
+	getThemeByName,
+	highlightCode,
+	resolveThemeSetting,
+} from "../modes/interactive/theme/theme.ts";
 import { getChangelogPath, normalizeChangelogLinks, parseChangelog } from "../utils/changelog.ts";
 import { copyToClipboard, readClipboardFilePaths } from "../utils/clipboard.ts";
 import { readClipboardImage } from "../utils/clipboard-image.ts";
@@ -91,7 +102,14 @@ import { desktopView } from "./desktop/index.ts";
 import { previewDocument } from "./document-preview.ts";
 import { sessionFeatureStates } from "./feature-state.ts";
 import { type Attachment, attachFile, attachTarget, fileNote } from "./file-attachments.ts";
-import { exportedFilesOf, exportFile, listDirectory, openRefusal, producedFilesOf } from "./file-browser.ts";
+import {
+	exportedFilesOf,
+	exportFile,
+	listDirectory,
+	noteExported,
+	openRefusal,
+	producedFilesOf,
+} from "./file-browser.ts";
 import { submitAnswer } from "./generated-ui.ts";
 import { saveGlobalSetting } from "./global-settings.ts";
 import { helpEntries, helpSelector } from "./help.ts";
@@ -121,6 +139,8 @@ import { changeSandboxList, sandboxPanelState, setSandboxField } from "./sandbox
 import { type ScheduleForm, schedulePanel } from "./schedule-command.ts";
 import { showNativeScopedModels } from "./scoped-models-native.ts";
 import { scopedModelsOperations } from "./scoped-models-operations.ts";
+import { listAllSessionsCached } from "./session-list-cache.ts";
+import { readSessionMarks, writeSessionMarks } from "./session-marks.ts";
 import { searchSessions } from "./session-search.ts";
 import { runNativeSettings } from "./settings-native.ts";
 import { shareNative } from "./share-native.ts";
@@ -178,6 +198,8 @@ const COMMANDS = new Set([
 	"sessions_search",
 	"sessions_rename",
 	"sessions_delete",
+	"sessions_export",
+	"sessions_marks",
 	"bg_list",
 	"bg_log",
 	"bg_stop",
@@ -332,7 +354,10 @@ export function handleBuiltinCommand(
 			case "sessions_search":
 			case "sessions_rename":
 			case "sessions_delete":
+			case "sessions_export":
 				return sessionsCommand(session, command);
+			case "sessions_marks":
+				return { marks: writeSessionMarks(command) };
 			// the window's background task screen (background.ts).
 			case "bg_list":
 			case "bg_log":
@@ -600,14 +625,16 @@ async function showTree(session: AgentSession, views: RpcViews, initialSelectedI
 /** The saved sessions the screen acts on: only a file listed there can be renamed or deleted. */
 async function sessionsCommand(session: AgentSession, command: Command): Promise<object> {
 	const manager = session.sessionManager;
+	// read again only for the files that changed (the window's side menu lists every project).
 	const everywhere = () =>
-		manager.usesDefaultSessionDir() ? SessionManager.listAll() : SessionManager.listAll(manager.getSessionDir());
+		listAllSessionsCached(manager.usesDefaultSessionDir() ? undefined : manager.getSessionDir());
 	if (command.type === "sessions_list") {
 		const sessions = await (command.all === true
 			? everywhere()
 			: SessionManager.list(manager.getCwd(), manager.getSessionDir()));
 		return {
 			current: manager.getSessionFile() ?? null,
+			marks: readSessionMarks(),
 			sessions: sessions.map((info) => ({
 				path: info.path,
 				cwd: info.cwd,
@@ -636,10 +663,43 @@ async function sessionsCommand(session: AgentSession, command: Command): Promise
 		SessionManager.open(target).appendSessionInfo(name);
 		return {};
 	}
+	if (command.type === "sessions_export") return exportSavedSession(session, target, command);
 	if (target === manager.getSessionFile()) return { error: t("This session is open: it cannot be deleted.") };
 	const result = await deleteSessionFile(target);
 	if (!result.ok) return { error: result.error ?? "Unknown error" };
 	return { method: result.method };
+}
+
+/**
+ * a saved session exported from the window's side menu, as the terminal's /export
+ * writes it (HTML in the session's theme, or its branch as JSONL; known secrets masked), into a folder the user chose.
+ */
+async function exportSavedSession(session: AgentSession, target: string, command: Command): Promise<object> {
+	const folder =
+		typeof command.folder === "string"
+			? command.folder
+			: fs.mkdtempSync(path.join(os.tmpdir(), `${APP_NAME}-export-`));
+	try {
+		if (!fs.statSync(folder).isDirectory()) return { error: t("Not a folder.") };
+	} catch {
+		return { error: t("This folder does not exist.") };
+	}
+	const html = command.format === "html";
+	const output = path.join(
+		folder,
+		`${APP_NAME}-session-${path.basename(target, ".jsonl")}.${html ? "html" : "jsonl"}`,
+	);
+	if (fs.existsSync(output)) return { error: t("A file with this name is already there.") };
+	if (html) {
+		const themeName = resolveThemeSetting(session.settingsManager.getThemeSetting(), getTerminalTheme());
+		await exportFromFile(target, {
+			outputPath: output,
+			themeName: themeName && getThemeByName(themeName) ? themeName : undefined,
+		});
+	} else exportSessionToJsonl(SessionManager.open(target), output);
+	// The phone reads it back with files_read.
+	noteExported(session.extensionRunner.createContext(), output);
+	return { path: output };
 }
 
 async function showSessions(session: AgentSession, views: RpcViews): Promise<object> {

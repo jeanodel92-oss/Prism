@@ -87,6 +87,18 @@ type TreeSitterModule = { Parser: typeof Parser; Language: typeof Language };
 
 let runtime: Promise<TreeSitterModule> | undefined;
 const languages = new Map<GrammarId, Promise<Language>>();
+let wasmDirOverride: string | undefined;
+
+/** Tests only: overrides the tree-sitter WASM folder without clearing caches unless requested. */
+export function overrideTreeSitterWasmDir(dir: string | undefined, resetCache = false): void {
+	wasmDirOverride = dir;
+	if (resetCache) {
+		runtime = undefined;
+		languages.clear();
+	}
+}
+
+const wasmDir = () => wasmDirOverride ?? getTreeSitterWasmDir();
 const WASM_FILES: Record<GrammarId, string> = {
 	typescript: "tree-sitter-typescript.wasm",
 	tsx: "tree-sitter-tsx.wasm",
@@ -100,13 +112,19 @@ const WASM_FILES: Record<GrammarId, string> = {
 };
 
 function loadRuntime(): Promise<TreeSitterModule> {
-	runtime ??= (async () => {
-		const dir = getTreeSitterWasmDir();
-		// A CommonJS module next to its wasm file, required at run time so the bundle does not inline it.
-		const module = createRequire(import.meta.url)(join(dir, "tree-sitter.js")) as TreeSitterModule;
-		await module.Parser.init();
-		return module;
-	})();
+	if (!runtime) {
+		const pending = (async () => {
+			const dir = wasmDir();
+			// A CommonJS module next to its wasm file, required at run time so the bundle does not inline it.
+			const module = createRequire(import.meta.url)(join(dir, "tree-sitter.js")) as TreeSitterModule;
+			await module.Parser.init();
+			return module;
+		})().catch((error) => {
+			if (runtime === pending) runtime = undefined;
+			throw error;
+		});
+		runtime = pending;
+	}
 	return runtime;
 }
 
@@ -114,8 +132,14 @@ async function parserFor(id: GrammarId): Promise<Parser> {
 	const ts = await loadRuntime();
 	let language = languages.get(id);
 	if (!language) {
-		language = ts.Language.load(readFileSync(join(getTreeSitterWasmDir(), WASM_FILES[id])));
-		languages.set(id, language);
+		const pending = Promise.resolve()
+			.then(() => ts.Language.load(readFileSync(join(wasmDir(), WASM_FILES[id]))))
+			.catch((error) => {
+				if (languages.get(id) === pending) languages.delete(id);
+				throw error;
+			});
+		languages.set(id, pending);
+		language = pending;
 	}
 	const parser = new ts.Parser();
 	parser.setLanguage(await language);

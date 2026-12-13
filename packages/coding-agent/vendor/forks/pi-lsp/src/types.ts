@@ -100,8 +100,3 @@ export interface LspServerAdapter {
   isSupportedFile: (filePath: string) => boolean;
   languageIdFor: (filePath: string) => string;
 }
-
-export interface DiagnosticSummary {
-  files: number;
-  diagnostics: number;
-}

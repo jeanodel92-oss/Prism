@@ -35,7 +35,7 @@ out="${out:-$(mktemp -d "${TMPDIR:-/tmp}/prism-drive-all.XXXXXX")}"
 mkdir -p "$out"
 echo "drive-all: $out"
 
-measurements=" lifecycle idle idle-still bench-long-session "
+measurements=" lifecycle idle idle-still bench-long-session bench-side-fold "
 if [[ ${#names[@]} -eq 0 ]]; then
 	for file in "$GUI"/tests/*.json; do
 		name="$(basename "$file" .json)"
@@ -156,6 +156,56 @@ for name in "${names[@]}"; do
 		mkdir -p "$profile/demo/agent/skills/gui-reader" "$profile/demo/work/fixture-package/skills/gui-package"
 		printf '%s\n' '---' 'name: gui-reader' 'description: Read the project carefully' '---' 'Read the requested files.' >"$profile/demo/agent/skills/gui-reader/SKILL.md"
 		printf '%s\n' '---' 'name: gui-package' 'description: Local package fixture' '---' 'Summarize the requested files.' >"$profile/demo/work/fixture-package/skills/gui-package/SKILL.md"
+		;;
+	qa-skill-command)
+		# A skill turned off: /skills turns it on, then /skill:gui-reader must run.
+		mkdir -p "$profile/demo/agent/skills/gui-reader"
+		printf '%s\n' '---' 'name: gui-reader' 'description: Read the project carefully' '---' 'Read the requested files.' >"$profile/demo/agent/skills/gui-reader/SKILL.md"
+		echo '{"skills":["-skills/gui-reader/SKILL.md"]}' >"$profile/demo/agent/settings.json"
+		;;
+	qa-session-groups | qa-session-menu | qa-session-menu-touch | qa-missing-folder)
+		# Saved conversations in four other folders, two with the same name, and one in a folder
+		# that exists, for its "+".
+		mkdir -p "$profile/demo/other"
+		python3 - "$profile/demo/agent/sessions" "$profile/demo/other" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+def write(folder, cwd, n, title, day):
+    d = os.path.join(root, folder); os.makedirs(d, exist_ok=True)
+    sid = f"{folder.strip('-')}-{n}"
+    ts = f"2026-12-{day:02d}T10:{n:02d}:00.000Z"
+    with open(os.path.join(d, f"{sid}.jsonl"), "w") as f:
+        f.write(json.dumps({"type":"session","version":3,"id":sid,"cwd":cwd,"timestamp":ts})+"\n")
+        f.write(json.dumps({"type":"message","id":sid+"-m","parentId":None,"timestamp":ts,"message":{"role":"user","content":title,"timestamp":0}})+"\n")
+for n in range(1, 13): write("--p-alpha--", "/p/alpha", n, f"Alpha {n}", 10)
+for n in range(1, 3): write("--p-beta--", "/p/beta", n, f"Beta {n}", 9)
+write("--p-x-same--", "/p/x/same", 1, "Same in x", 8)
+write("--p-y-same--", "/p/y/same", 1, "Same in y", 7)
+# In the folder the engine itself names after the session's cwd: opened, it lists every project again.
+write("--" + sys.argv[2].lstrip("/").replace("/", "-").replace(":", "-") + "--", sys.argv[2], 1, "Other 1", 6)
+PY
+		;;
+	bench-side-fold)
+		# About as many saved sessions and folders as a real profile (folding froze the window).
+		python3 - "$profile/demo/agent/sessions" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+for f in range(130):
+    cwd = f"/p/folder-{f:03d}"
+    d = os.path.join(root, "--" + cwd.lstrip("/").replace("/", "-") + "--"); os.makedirs(d, exist_ok=True)
+    for n in range(1 + f % 5):
+        sid = f"s{f:03d}-{n}"
+        ts = f"2026-{1 + f % 12:02d}-{1 + n:02d}T10:00:00.000Z"
+        with open(os.path.join(d, f"{sid}.jsonl"), "w") as out:
+            out.write(json.dumps({"type":"session","version":3,"id":sid,"cwd":cwd,"timestamp":ts})+"\n")
+            out.write(json.dumps({"type":"message","id":sid+"-m","parentId":None,"timestamp":ts,"message":{"role":"user","content":f"Session {f} {n} with a title long enough to be cut " + ("pasted text " * (2000 if f == 7 and n == 0 else 300 if f % 7 == 0 else 0)),"timestamp":0}})+"\n")
+PY
+		# And a long conversation in the window's folder, opened before folding.
+		work="$profile/demo/work"
+		mkdir -p "$work"
+		dir="$profile/demo/agent/sessions/--$(echo "${work#/}" | tr '/' '-')--"
+		mkdir -p "$dir"
+		python3 "$GUI/../tools/bench-transcript.py" 1000 "$dir/long.jsonl" "$work"
 		;;
 	qa-mcp | qa-mcp-fr)
 		# The repository's stdio MCP test server, a disabled one, one that cannot start and an invalid entry.

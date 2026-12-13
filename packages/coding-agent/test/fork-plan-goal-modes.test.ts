@@ -14,7 +14,7 @@ import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { builtInExtensions } from "../src/extensions/index.ts";
 import { setViewsClient } from "../src/fork/interactive-client.ts";
 import { goalBridge, leaveOtherMode } from "../src/fork/mode-exclusivity.ts";
-import { withoutTools } from "../src/fork/mode-tools.ts";
+import { modeToolsWhenActive, withoutTools } from "../src/fork/mode-tools.ts";
 import { planBridge } from "../src/fork/plan-bridge.ts";
 import { RpcViews } from "../src/fork/rpc-views.ts";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.ts";
@@ -417,5 +417,21 @@ describe("fork: Plan and Goal modes", () => {
 		await harness.session.waitForIdle();
 		await vi.waitFor(() => expect(existsSync(join(harness.tempDir, "PLAN.md"))).toBe(true));
 		expect(plan.enabled?.()).toBe(false);
+	});
+
+	it("modeToolsWhenActive caches settings.json and invalidates when settings.json changes", () => {
+		const dir = mkdtempSync(join(tmpdir(), "prism-mode-tools-cache-"));
+		try {
+			expect(modeToolsWhenActive(dir)).toBe(true);
+			writeFileSync(join(dir, "settings.json"), JSON.stringify({ modeToolsWhenActive: false }));
+			expect(modeToolsWhenActive(dir)).toBe(false);
+			expect(modeToolsWhenActive(dir)).toBe(false);
+			writeFileSync(join(dir, "settings.json"), JSON.stringify({ modeToolsWhenActive: true }));
+			expect(modeToolsWhenActive(dir)).toBe(true);
+			rmSync(join(dir, "settings.json"));
+			expect(modeToolsWhenActive(dir)).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

@@ -7,8 +7,8 @@
 	{ "do": "type", "text": "!node -e 'setTimeout(()=>require(\"child_process\").spawn(process.env.PRISM_GUI_ENGINE,[...JSON.parse(process.env.PRISM_GUI_ENGINE_ARGS),\"-p\",\"elsewhere\"],{detached:true,stdio:\"ignore\"}).unref(),3000)'" },
 	{ "do": "send" },
 	{ "do": "sleep", "ms": 1500 },
-	{ "do": "count", "selector": "#history-list .session-link", "count": 0, "sidebar": true },
-	{ "do": "wait", "selector": "#history-list .session-link", "text": "elsewhere", "timeout": 30000, "sidebar": true },
+	{ "do": "count", "selector": "#session-groups li.past .session-link", "count": 0, "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.past .session-link", "text": "elsewhere", "timeout": 30000, "sidebar": true },
 	{ "do": "shot", "name": "listed" },
 	{ "do": "quit" }
 ]

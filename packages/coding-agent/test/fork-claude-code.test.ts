@@ -45,7 +45,7 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-function received(): { pid: number; args: string[]; text: string }[] {
+function received(): { pid: number; args: string[]; text: string; idleTimeout?: string; entrypoint?: string }[] {
 	try {
 		return readFileSync(log, "utf-8")
 			.trim()
@@ -134,6 +134,10 @@ describe("fork: Claude Code provider (claude -p)", () => {
 		// Without it, print mode sends empty thinking blocks instead of the summaries.
 		expect(args[args.indexOf("--thinking-display") + 1]).toBe("summarized");
 		expect(args).not.toContain("--dangerously-skip-permissions");
+		// Claude Code would drop a tool call silent for 300 s, such as a long script or a question to the user.
+		expect(seen[0].idleTimeout).toBe("0");
+		// Print mode would report `sdk-cli`, even when Prism runs inside another Claude Code (anthropics/claude-code#97074).
+		expect(seen[0].entrypoint).toBe("prism");
 	});
 
 	it("starts again with the earlier conversation as text when the transcript no longer follows", async () => {

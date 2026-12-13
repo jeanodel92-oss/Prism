@@ -360,4 +360,66 @@ describe("fork: vLLM servers", () => {
 		({ model } = await load());
 		expect(row(model)).toMatchObject({ prism: "off=none low high xhigh", corrected: false });
 	});
+
+	it("preserves endpoint priority deterministically when lower-priority endpoints answer faster", async () => {
+		server = createServer((request, response) => {
+			const json = (status: number, body: unknown) =>
+				response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+			if (request.url === "/props") {
+				setTimeout(() => json(200, { default_generation_settings: { n_ctx: 32768 }, total_slots: 1 }), 40);
+			} else if (request.url === "/api/version") {
+				json(200, { version: "0.9.0" });
+			} else if (request.url === "/v1/models") {
+				json(200, { data: [{ id: MODEL, owned_by: "vllm", max_model_len: 16384 }] });
+			} else if (request.url === "/slots") {
+				json(200, [{ id: 0, n_ctx: 32768 }]);
+			} else {
+				response.writeHead(404).end();
+			}
+		});
+		await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
+		const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+		const detected = await detectCapabilities(baseUrl, [MODEL]);
+		expect(detected.kind).toBe("llama.cpp");
+		expect(detected.models[0]?.contextWindow).toBe(32768);
+	});
+
+	it("probes vLLM /tokenize and /detokenize with bounded concurrency (<= 2) and deterministic output", async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+		server = createServer(async (request, response) => {
+			let raw = "";
+			for await (const chunk of request) raw += chunk;
+			const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+			const json = (status: number, payload: unknown) =>
+				response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
+			if (request.url === "/v1/models") {
+				json(200, { data: [{ id: MODEL, owned_by: "vllm", max_model_len: 262144 }] });
+				return;
+			}
+			if (request.url === "/tokenize" || request.url === "/detokenize") {
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				await new Promise((resolve) => setTimeout(resolve, 15));
+				inFlight--;
+				if (request.url === "/tokenize") {
+					const tokens = [...ownerRendering(String(body.reasoning_effort))].map((char) => char.codePointAt(0)!);
+					json(200, { count: tokens.length, max_model_len: 262144, tokens });
+				} else {
+					json(200, { prompt: String.fromCodePoint(...(body.tokens as number[])) });
+				}
+				return;
+			}
+			response.writeHead(404).end();
+		});
+		await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
+		const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+		const detected = await detectCapabilities(baseUrl, [MODEL]);
+		expect(detected.kind).toBe("vLLM");
+		expect(maxInFlight).toBeGreaterThanOrEqual(2);
+		expect(maxInFlight).toBeLessThanOrEqual(2);
+		expect(detected.models[0]?.thinking).toEqual({
+			levels: { off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh", max: null },
+		});
+	});
 });

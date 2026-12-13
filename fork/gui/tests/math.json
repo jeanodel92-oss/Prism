@@ -1,7 +1,7 @@
 [
-	{ "do": "wait", "selector": "#history-list .session-link", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.past .session-link", "sidebar": true },
 	{ "do": "katex-loaded", "loaded": false, "why": "no formula shown yet: KaTeX is not loaded" },
-	{ "do": "click", "selector": "#history-list .session-link", "sidebar": true, "why": "a saved reply with math (tests/math.md, seeded by drive-all.sh)" },
+	{ "do": "click", "selector": "#session-groups li.past .session-link", "sidebar": true, "why": "a saved reply with math (tests/math.md, seeded by drive-all.sh)" },
 	{ "do": "wait", "selector": ".md .katex", "timeout": 10000, "why": "KaTeX loads with the first formula and draws it" },
 	{ "do": "wait", "selector": ".md p", "text": "Dernière phrase" },
 	{ "do": "katex-loaded", "loaded": true },

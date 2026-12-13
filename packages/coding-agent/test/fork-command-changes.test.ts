@@ -27,11 +27,14 @@ import {
 	type CommandChange,
 	commandChangeTracker,
 	MAX_FILE_BYTES,
+	pruneOrphanCommandGit,
 	walkChanges,
 	walkProject,
+	walkProjectAsync,
 } from "../src/fork/command-changes.ts";
 import fileBrowser from "../src/fork/file-browser.ts";
 import permissionsExtension from "../src/fork/permissions.ts";
+import { processStamp } from "../src/fork/process-lock.ts";
 import { producedFiles } from "../src/fork/produced-files.ts";
 import { findBwrap, removeSessionTmpDir } from "../src/fork/sandbox/runtime.ts";
 import { createHarness, createTestUiContext, type Harness } from "./suite/harness.ts";
@@ -501,6 +504,89 @@ describe("fork: the command change tracker", () => {
 			{ rel: "src/b.ts", kind: "created" },
 		]);
 		expect(walkProject(root, 1)).toBeUndefined();
+	});
+
+	it("walkProjectAsync matches walkProject output and does not block the event loop", async () => {
+		mkdirSync(join(root, "node_modules"));
+		writeFileSync(join(root, "node_modules", "ignored.js"), "x");
+		mkdirSync(join(root, "src", "sub"), { recursive: true });
+		for (let i = 0; i < 80; i++) writeFileSync(join(root, "src", "sub", `f${i}.ts`), `export const n = ${i};\n`);
+
+		let timerFired = false;
+		const timer = setTimeout(() => {
+			timerFired = true;
+		}, 0);
+		const asyncResult = await walkProjectAsync(root);
+		clearTimeout(timer);
+
+		expect(timerFired).toBe(true);
+		expect(asyncResult).toEqual(walkProject(root));
+		expect(await walkProjectAsync(root, 10)).toBeUndefined();
+	});
+
+	it("prunes orphaned command-git folders of dead sessions while sparing live sessions", () => {
+		const checkpointsRoot = join(home, "checkpoints");
+		const deadSession = join(checkpointsRoot, "dead-session");
+		const deadGit = join(deadSession, "command-git");
+		mkdirSync(join(deadGit, "objects"), { recursive: true });
+		writeFileSync(join(deadGit, "objects", "plain"), "secret");
+		writeFileSync(join(deadSession, "command-git.lock"), JSON.stringify({ pid: 999_999_999, start: "1" }));
+		writeFileSync(join(deadSession, "index.json"), "[]");
+
+		const legacyEphemeral = join(checkpointsRoot, "command-legacy-orphan");
+		mkdirSync(join(legacyEphemeral, "command-git", "objects"), { recursive: true });
+
+		const liveSession = join(checkpointsRoot, "live-session");
+		const liveGit = join(liveSession, "command-git");
+		mkdirSync(join(liveGit, "objects"), { recursive: true });
+		writeFileSync(join(liveGit, "objects", "keep"), "active");
+		writeFileSync(join(liveSession, "command-git.lock"), JSON.stringify(processStamp() ?? { pid: process.pid }));
+
+		pruneOrphanCommandGit(checkpointsRoot);
+
+		expect(existsSync(deadGit)).toBe(false);
+		expect(existsSync(join(deadSession, "command-git.lock"))).toBe(false);
+		expect(existsSync(join(deadSession, "index.json"))).toBe(true);
+		expect(existsSync(legacyEphemeral)).toBe(false);
+		expect(existsSync(join(liveGit, "objects", "keep"))).toBe(true);
+	});
+
+	it("cleans up dead command-git orphans when a new session starts without touching another active session", async () => {
+		git(root, "init", "-q");
+		const checkpointsRoot = join(home, "checkpoints");
+		const crashed = join(checkpointsRoot, "crashed-session");
+		mkdirSync(join(crashed, "command-git", "objects"), { recursive: true });
+		writeFileSync(join(crashed, "command-git.lock"), JSON.stringify({ pid: 999_999_999, start: "1" }));
+
+		const activeDir = join(checkpointsRoot, "active-session");
+		const activeTracker = commandChangeTracker({
+			cwd: root,
+			sessionManager: { getSessionId: () => "active-session" },
+			ui: { notify: () => {} },
+		} as unknown as ExtensionContext);
+		const activeCtx = {
+			cwd: root,
+			sessionManager: { getSessionId: () => "active-session" },
+			ui: { notify: () => {} },
+		} as unknown as ExtensionContext;
+		activeTracker.start(activeCtx);
+		await activeTracker.before("c1", activeCtx);
+		expect(existsSync(join(activeDir, "command-git"))).toBe(true);
+
+		const secondCtx = {
+			cwd: root,
+			sessionManager: { getSessionId: () => "second-session" },
+			ui: { notify: () => {} },
+		} as unknown as ExtensionContext;
+		const secondTracker = commandChangeTracker(secondCtx);
+		secondTracker.start(secondCtx);
+		try {
+			expect(existsSync(join(crashed, "command-git"))).toBe(false);
+			expect(existsSync(join(activeDir, "command-git"))).toBe(true);
+		} finally {
+			secondTracker.stop();
+			activeTracker.stop();
+		}
 	});
 });
 

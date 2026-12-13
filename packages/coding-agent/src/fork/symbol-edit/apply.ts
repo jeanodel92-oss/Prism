@@ -52,19 +52,38 @@ export function resolveSymbol(symbols: SymbolInfo[], name: string, line?: number
 
 export type LeadingStyle = "c" | "hash" | "markup";
 
-/** Comment, decorator or attribute lines that belong to the symbol below them. */
+/** Comment, decorator or attribute line that opens a leading block above a symbol. */
 function isLeadingLine(line: string, style: LeadingStyle): boolean {
 	const trimmed = line.trim();
 	if (!trimmed) return false;
 	if (style === "markup") return false;
 	if (style === "hash") return trimmed.startsWith("#") || trimmed.startsWith("@");
-	return /^(?:\/\/|\/\*|\*|@|#\[|#!\[)/.test(trimmed);
+	return /^(?:\/\/|\/\*|@|#\[|#!\[)/.test(trimmed);
 }
 
 /** The first row of the comments, decorators and attributes right above `startRow` (no blank line between). */
 export function leadingStart(lines: string[], startRow: number, style: LeadingStyle): number {
 	let row = startRow;
-	while (row > 0 && isLeadingLine(lines[row - 1] ?? "", style)) row--;
+	while (row > 0) {
+		const line = lines[row - 1] ?? "";
+		const trimmed = line.trim();
+		if (!trimmed) break;
+		if (style === "c" && trimmed.endsWith("*/")) {
+			if (trimmed.startsWith("/*")) {
+				row--;
+				continue;
+			}
+			let open = row - 1;
+			while (open > 0 && !(lines[open] ?? "").includes("/*")) open--;
+			if ((lines[open] ?? "").trimStart().startsWith("/*")) {
+				row = open;
+				continue;
+			}
+			break;
+		}
+		if (!isLeadingLine(line, style)) break;
+		row--;
+	}
 	return row;
 }
 

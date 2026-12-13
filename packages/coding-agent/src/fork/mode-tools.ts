@@ -14,7 +14,10 @@
  *
  * `modeToolsWhenActive: false` in the global settings.json declares them always, as before (to compare both).
  */
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { getAgentDir } from "../config.ts";
 import { readGlobalSetting } from "./global-settings.ts";
 
 export const MODE_TOOLS_SETTING = "modeToolsWhenActive";
@@ -23,9 +26,26 @@ export const HIDE_MODE_TOOLS = Symbol.for("prism.hideModeTools");
 /** Where the modules read the setting, to say truthfully what the model sees (the Plan widget and contract). */
 export const MODE_TOOLS_WHEN_ACTIVE = Symbol.for("prism.modeToolsWhenActive");
 
-/** Whether mode tools are declared only while their mode is active (default: yes). */
+let settingCache: { path: string; stamp: string; value: boolean } | undefined;
+
+function settingsStamp(path: string): string {
+	try {
+		const stat = statSync(path, { bigint: true });
+		return `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+	} catch {
+		return "missing";
+	}
+}
+
+/** Whether mode tools are declared only while their mode is active (default: yes), cached by settings.json mtime. */
 export function modeToolsWhenActive(agentDir?: string): boolean {
-	return readGlobalSetting(MODE_TOOLS_SETTING, agentDir) !== false;
+	const dir = agentDir ?? getAgentDir();
+	const path = join(dir, "settings.json");
+	const stamp = settingsStamp(path);
+	if (settingCache?.path === path && settingCache.stamp === stamp) return settingCache.value;
+	const value = readGlobalSetting(MODE_TOOLS_SETTING, dir) !== false;
+	settingCache = { path, stamp, value };
+	return value;
 }
 
 /**

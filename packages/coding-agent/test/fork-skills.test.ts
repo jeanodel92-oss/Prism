@@ -8,6 +8,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "../src/core/extensio
 import { DefaultPackageManager } from "../src/core/package-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import { setViewsClient } from "../src/fork/interactive-client.ts";
+import { skillFileUrl } from "../src/fork/skill-url.ts";
 import skillsExtension, { describeSkill, setSkillEnabled, skillOrigin } from "../src/fork/skills.ts";
 
 const saved = { agentDir: process.env[ENV_AGENT_DIR], home: process.env.HOME };
@@ -204,6 +205,81 @@ describe("fork: /skills", () => {
 		await full.run();
 		expect(full.confirms).toHaveLength(1);
 		expect(full.notes.at(-1)).toBe(`Installed ${env.pkg}.`);
+	});
+
+	it("installs a package whose root is a single SKILL.md as that skill", async () => {
+		const env = setup();
+		const single = join(env.root, "frontend-design");
+		mkdirSync(single, { recursive: true });
+		writeFileSync(
+			join(single, "SKILL.md"),
+			"---\nname: frontend-design\ndescription: Distinctive interfaces\n---\nDo it.\n",
+		);
+		const command = commandWith(
+			{ select: ["Install a skill…", "All projects (global)", "Close"], input: [single] },
+			env.cwd,
+		);
+		await command.run();
+		expect(command.confirms).toHaveLength(1);
+		expect(command.notes.at(-1)).toBe(`Installed ${single}.`);
+		expect((await env.resolve()).map((skill) => skill.name)).toContain("frontend-design");
+	});
+
+	it("installs a skill from the address of its SKILL.md file instead of cloning it", async () => {
+		const env = setup();
+		expect(skillFileUrl("https://github.com/user/repo")).toBeUndefined();
+		expect(skillFileUrl("git:github.com/user/repo")).toBeUndefined();
+		expect(skillFileUrl("https://github.com/user/repo/blob/main/skills/x/SKILL.md")).toBe(
+			"https://raw.githubusercontent.com/user/repo/main/skills/x/SKILL.md",
+		);
+		const url = "https://example.test/en/skills/anthropic-frontend-design/SKILL.md";
+		expect(skillFileUrl(url)).toBe(url);
+		const bodies: Record<string, string> = {
+			[url]: "---\nname: Frontend Design\ndescription: Distinctive interfaces\n---\nDo it.\n",
+			"https://example.test/notes.md": "# Just notes\n",
+		};
+		const asked: string[] = [];
+		vi.stubGlobal("fetch", async (address: string) => {
+			asked.push(address);
+			return new Response(bodies[address] ?? "", { status: bodies[address] ? 200 : 404 });
+		});
+		try {
+			const command = commandWith(
+				{ select: ["Install a skill…", "All projects (global)", "Close"], input: [url] },
+				env.cwd,
+			);
+			await command.run();
+			const file = join(env.agentDir, "skills", "frontend-design", "SKILL.md");
+			expect(readFileSync(file, "utf8")).toContain("Distinctive interfaces");
+			expect(command.notes.at(-1)).toBe(`Installed the skill frontend-design in ${join(env.agentDir, "skills")}.`);
+			expect(existsSync(join(env.agentDir, "settings.json")), "no package is added").toBe(false);
+			expect((await env.resolve()).map((skill) => skill.name)).toContain("Frontend Design");
+
+			// Already there: replaced only when the user says so.
+			writeFileSync(file, "kept");
+			const again = commandWith(
+				{ select: ["Install a skill…", "All projects (global)", "Close"], input: [url], confirm: [true, false] },
+				env.cwd,
+			);
+			await again.run();
+			expect(again.confirms[1]?.title).toBe("Replace this skill?");
+			expect(readFileSync(file, "utf8")).toBe("kept");
+
+			// A Markdown file that is not a skill, and a missing one, install nothing.
+			for (const source of ["https://example.test/notes.md", "https://example.test/gone/SKILL.md"]) {
+				const refused = commandWith(
+					{ select: ["Install a skill…", "All projects (global)", "Close"], input: [source] },
+					env.cwd,
+				);
+				await refused.run();
+				expect(refused.notes.at(-1)).toMatch(
+					new RegExp(`^${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} could not be installed: `),
+				);
+			}
+			expect(asked).toEqual([url, url, "https://example.test/notes.md", "https://example.test/gone/SKILL.md"]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("asks before updating packages, listing each with where it applies, and updates nothing when refused", async () => {
