@@ -17,6 +17,7 @@
 	{ "do": "wait", "selector": ".tool[data-status='error']" },
 	{ "do": "wait", "selector": ".composer[data-busy='false']" },
 	{ "do": "shot", "name": "04-permission-denied" },
+	{ "do": "scrolls", "label": "after-deny", "maxGap": 0, "why": "the view follows the end once the permission dialog closes" },
 
 	{ "do": "type", "text": "call write {\"path\":\"allowed.txt\",\"content\":\"yes\"}" },
 	{ "do": "send" },

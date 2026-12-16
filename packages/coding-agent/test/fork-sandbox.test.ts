@@ -1163,15 +1163,21 @@ describe.skipIf(!bwrap)("fork: real sandbox", () => {
 			const script = (target: string) =>
 				`require("net").connect(${JSON.stringify(target)}).on("connect", () => console.log("CONNECTED")).on("error", (e) => console.log("REFUSED " + e.code))`;
 			const resolver = "/run/systemd/resolve/io.systemd.Resolve";
+			const lookup = `require("dns").lookup("prism-canary.invalid", (e, a) => console.log("lookup=" + (e ? e.code : a)))`;
 			const result = text(
 				await bash(
 					harness,
-					`node -e '${script(path)}'; node -e '${script(resolver)}'; getent ahosts prism-canary.invalid; echo getent=$?`,
+					`node -e '${script(path)}'; node -e '${script(resolver)}'; node -e '${lookup}'; getent ahosts prism-canary.invalid; echo getent=$?`,
 				),
 			);
 			expect(result).not.toContain("CONNECTED");
 			expect(result.match(/REFUSED EPERM/g)?.length ?? 0).toBeGreaterThanOrEqual(existsSync(resolver) ? 2 : 1);
-			expect(result).toContain("getent=2");
+			// The C library resolves nothing. A resolver it reached would answer "no such name" (EAI_NONAME, ENOTFOUND)
+			// for a .invalid name; with none reachable it fails with EAI_AGAIN. getent's exit code tells these apart
+			// only since glibc 2.44 (2 for EAI_NONAME, 13 for EAI_AGAIN), so the lookup's error code is the proof.
+			expect(result).not.toContain("getent=0");
+			if (existsSync(resolver)) expect(result).toContain("lookup=EAI_AGAIN");
+			else expect(result).toMatch(/lookup=(EAI_AGAIN|ENOTFOUND)/);
 			expect(connections).toBe(0);
 		} finally {
 			await new Promise((done) => service.close(done));
@@ -1917,10 +1923,11 @@ with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as client
 					`2130706433:${port}`,
 					`0x7f.1:${port}`,
 					`0.0.0.0:${port}`,
-					`[::1]:${v6}`,
-					`[0:0:0:0:0:0:0:1]:${v6}`,
-					`[::ffff:127.0.0.1]:${port}`,
 				];
+				// IPv6 literals as curl writes them to a proxy. curl 8.21 closes the connection
+				// to any HTTP proxy before sending a request for an IPv6 literal ("(27) Out of memory", reproduced
+				// outside the sandbox), so these are sent by hand; the proxy's answer is the same.
+				const v6Forms = [`[::1]:${v6}`, `[0:0:0:0:0:0:0:1]:${v6}`, `[::ffff:127.0.0.1]:${port}`];
 				const forced = `--noproxy '' -x "$HTTP_PROXY"`;
 				// Raw requests, as a client that does not canonicalize the address sends them (curl does).
 				const raw = ["127.1", "2130706433", "0x7f.1", "0177.0.0.1", "[0:0::1]", "[::ffff:7f00:1]", "LocalHost"];
@@ -1940,6 +1947,16 @@ for host in ${JSON.stringify(raw)}:
                     break
                 answer += part
             print(f"<raw {host} {request.split()[0]}>", answer.decode(errors="replace").splitlines()[0])
+for form in ${JSON.stringify(v6Forms)}:
+    with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as client:
+        client.sendall(f"GET http://{form}/plain HTTP/1.1\\r\\nHost: {form}\\r\\n\\r\\n".encode())
+        answer = b""
+        while True:
+            part = client.recv(65536)
+            if not part:
+                break
+            answer += part
+        print(answer.decode(errors="replace").split("\\r\\n\\r\\n", 1)[-1], f"<{form}>")
 `,
 				);
 				const result = await bash(
@@ -1958,7 +1975,7 @@ for host in ${JSON.stringify(raw)}:
 				const output = text(result);
 				expect(output).toContain("machine /alias");
 				expect(output.match(/this is the sandbox's own localhost, which the proxy does not reach/g)).toHaveLength(
-					forms.length,
+					forms.length + v6Forms.length,
 				);
 				// curl keeps the body of a refused tunnel to itself.
 				expect(output.match(/CONNECT tunnel failed, response 403/g)).toHaveLength(2);

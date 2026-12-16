@@ -139,7 +139,7 @@ class FakeEngine {
 const stub = (names) => ({ namedExports: Object.fromEntries(names.map((name) => [name, () => {}])) });
 const module = (name) => new URL(`../ui/js/${name}`, import.meta.url).href;
 mock.module(module("attachments.js"), {
-	namedExports: { promptWith() {}, sentChips: () => [], splitFiles: (text) => ({ text, files: [] }) },
+	namedExports: { imageElement() {}, promptWith() {}, sentChips: () => [], splitFiles: (text) => ({ text, files: [] }) },
 });
 mock.module(module("builtins.js"), stub(["builtin", "screen"]));
 mock.module(module("components.js"), { namedExports: { ListBox: class {}, Panel: class {} } });
@@ -207,7 +207,7 @@ async function open({ attached = [], messages, turns = [], after = [] }) {
 	for (const event of attached) engine.onEvent(event);
 	engine.respond("get_state", { isStreaming: true, sessionFile: "/tmp/session.jsonl" });
 	await tick();
-	engine.respond("get_messages", { messages });
+	engine.respond("messages_view", { messages });
 	engine.respond("get_turns", { turns, last: turns.length ? "entry" : undefined });
 	for (const event of after) engine.onEvent(event);
 	for (const type of ["get_available_models", "get_available_thinking_levels", "get_commands", "get_keys", "get_display", "get_footer"])
@@ -428,7 +428,7 @@ test("what the extensions show and the queue are what the engine says now, not w
 	assert.deepEqual(view.queue, ["and then"]);
 	engine.respond("get_state", { isStreaming: false });
 	await tick();
-	engine.respond("get_messages", { messages: [] });
+	engine.respond("messages_view", { messages: [] });
 	for (const type of ["get_turns", "get_available_models", "get_available_thinking_levels", "get_commands", "get_keys", "get_display", "get_footer"])
 		engine.respond(type, type === "get_turns" ? { turns: [] } : {});
 	await opened;

@@ -353,7 +353,33 @@ export function commandEnv(
 
 let lastKnown: Secrets = new Map();
 
+/**
+ * fork: keys pasted in a message and hidden until the conversation closes
+ * (pasted-keys.ts). Kept in this process only, never written: known, they are masked and usable by their label as the
+ * stored keys are.
+ */
+const conversationSecrets = new Map<string, string>();
+let conversationVersion = 0;
+
+export function rememberConversationSecret(value: string, name: string): void {
+	conversationSecrets.set(value, name);
+	conversationVersion++;
+}
+
+export function forgetConversationSecrets(): void {
+	if (conversationSecrets.size === 0) return;
+	conversationSecrets.clear();
+	conversationVersion++;
+}
+
+/** The conversation's keys, after the stored ones and the variables: a key also stored keeps its stored name. */
+const withConversationSecrets = (secrets: Map<string, string>) => {
+	for (const [value, name] of conversationSecrets) if (!secrets.has(value)) secrets.set(value, name);
+	return secrets;
+};
+
 interface KnownSecretsCache {
+	conversationVersion: number;
 	agentDir: string;
 	authStamp: string;
 	keyringKey: string;
@@ -392,6 +418,7 @@ export function knownSecrets(env: NodeJS.ProcessEnv = process.env, stored?: Map<
 		const keyringKey = keyringFingerprint();
 		if (
 			knownCache &&
+			knownCache.conversationVersion === conversationVersion &&
 			knownCache.agentDir === agentDir &&
 			knownCache.authStamp === authStamp &&
 			knownCache.keyringKey === keyringKey &&
@@ -408,9 +435,10 @@ export function knownSecrets(env: NodeJS.ProcessEnv = process.env, stored?: Map<
 				secrets.set(value, name);
 			}
 		}
+		withConversationSecrets(secrets);
 		const envKeys = Object.keys(env);
 		const envValues = envKeys.map((key) => env[key]);
-		knownCache = { agentDir, authStamp, keyringKey, envKeys, envValues, secrets };
+		knownCache = { conversationVersion, agentDir, authStamp, keyringKey, envKeys, envValues, secrets };
 		lastKnown = secrets;
 		return secrets;
 	}
@@ -423,7 +451,10 @@ export function knownSecrets(env: NodeJS.ProcessEnv = process.env, stored?: Map<
 			secrets.set(value, name);
 		}
 	}
-	if (env === process.env) lastKnown = secrets;
+	if (env === process.env) {
+		withConversationSecrets(secrets);
+		lastKnown = secrets;
+	}
 	return secrets;
 }
 

@@ -3,6 +3,7 @@
 	{ "do": "wait", "selector": ".composer[data-starting='false']", "timeout": 30000 },
 	{ "do": "pref", "id": "pref-animations", "value": "on" },
 	{ "do": "pref", "id": "pref-theme", "value": "dark" },
+	{ "do": "scene-front", "why": "the scene runs only while the window is in front, which the hidden test window never is" },
 	{ "do": "scene-phase", "phase": 1 },
 	{ "do": "sleep", "ms": 1000 },
 	{ "do": "scene-trace", "ms": 1500 },

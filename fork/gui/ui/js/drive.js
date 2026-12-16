@@ -243,6 +243,13 @@ export async function runDrive(app) {
 					el.dispatchEvent(new MouseEvent("click", at));
 					break;
 				}
+				case "context": {
+					// A right click: the element's context menu event (a folder's own menu).
+					const el = await waitFor(step);
+					const box = el.getBoundingClientRect();
+					el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
+					break;
+				}
 				case "hover": {
 					// The mouse comes over an element (pointerenter, which does not bubble, then pointerover).
 					const el = await waitFor(step);

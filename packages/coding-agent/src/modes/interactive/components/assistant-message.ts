@@ -29,6 +29,7 @@ export class AssistantMessageComponent extends Container {
 	private lastMessage?: AssistantMessage;
 	private hasToolCalls = false;
 	private isStreaming = false;
+	private streamingMarkdown?: Map<number, { thinking: boolean; component: Markdown }>;
 	private thinkingVisibilityOverrides = new Map<number, boolean>();
 	/** fork: thinking regions and whether each shows the hidden-thinking label. */
 	private thinkingRegions = new WeakMap<MouseRegion, boolean>();
@@ -63,6 +64,7 @@ export class AssistantMessageComponent extends Container {
 
 	override invalidate(): void {
 		super.invalidate();
+		this.streamingMarkdown = undefined;
 		this.hookCache.clear(); // fork
 		if (this.lastMessage) {
 			this.updateContent(this.lastMessage);
@@ -91,6 +93,7 @@ export class AssistantMessageComponent extends Container {
 
 	setOutputPad(padding: number): void {
 		this.outputPad = padding;
+		this.streamingMarkdown = undefined;
 		if (this.lastMessage) {
 			this.updateContent(this.lastMessage);
 		}
@@ -153,6 +156,36 @@ export class AssistantMessageComponent extends Container {
 		this.lastMessage = message;
 		this.isStreaming = isStreaming;
 
+		// Keep only the live message's Markdown components. A final frame always starts fresh:
+		// transforms may render completed replies differently, and history needs no block cache.
+		const previous = this.streamingMarkdown;
+		this.streamingMarkdown = isStreaming ? new Map() : undefined;
+		const markdown = (index: number, text: string, thinking: boolean): Markdown => {
+			const prior = isStreaming && previous?.get(index);
+			if (prior && prior.thinking === thinking) {
+				prior.component.setText(text);
+				this.streamingMarkdown?.set(index, prior);
+				return prior.component;
+			}
+			const component = new Markdown(
+				text,
+				this.outputPad,
+				0,
+				this.markdownTheme,
+				thinking ? { color: (value) => theme.fg("thinkingText", value), italic: true } : undefined,
+				{
+					streaming: isStreaming,
+					transform: createMarkdownTransform(
+						thinking ? "assistant-thinking" : "assistant",
+						isStreaming,
+						this.markdownTransformers,
+					),
+				},
+			);
+			this.streamingMarkdown?.set(index, { thinking, component });
+			return component;
+		};
+
 		// Clear content container
 		this.contentContainer.clear();
 
@@ -171,11 +204,7 @@ export class AssistantMessageComponent extends Container {
 			if (content.type === "text" && content.text.trim()) {
 				// Assistant text messages with no background - trim the text
 				// Set paddingY=0 to avoid extra spacing before tool executions
-				this.contentContainer.addChild(
-					new Markdown(content.text.trim(), this.outputPad, 0, this.markdownTheme, undefined, {
-						transform: createMarkdownTransform("assistant", this.isStreaming, this.markdownTransformers),
-					}),
-				);
+				this.contentContainer.addChild(markdown(i, content.text.trim(), false));
 			} else if (content.type === "thinking") {
 				const thinkingBlocks: string[] = [];
 				for (; i < message.content.length; i++) {
@@ -204,23 +233,7 @@ export class AssistantMessageComponent extends Container {
 				const hidden = this.thinkingVisibilityOverrides.get(runIndex) ?? this.hideThinkingBlock;
 				const thinkingComponent = hidden
 					? new Text(theme.italic(theme.fg("thinkingText", this.hiddenThinkingLabel)), this.outputPad, 0)
-					: new Markdown(
-							thinkingBlocks.join("\n\n"),
-							this.outputPad,
-							0,
-							this.markdownTheme,
-							{
-								color: (text: string) => theme.fg("thinkingText", text),
-								italic: true,
-							},
-							{
-								transform: createMarkdownTransform(
-									"assistant-thinking",
-									this.isStreaming,
-									this.markdownTransformers,
-								),
-							},
-						);
+					: markdown(i, thinkingBlocks.join("\n\n"), true);
 				const thinkingRegion = new MouseRegion(thinkingComponent, (event) => {
 					if (event.type !== "click" || event.button !== "left") return undefined;
 					this.thinkingVisibilityOverrides.set(runIndex, !hidden);

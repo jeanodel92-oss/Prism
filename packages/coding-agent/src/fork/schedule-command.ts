@@ -193,13 +193,16 @@ export interface ScheduleSnapshot {
 	labels: Record<string, string>;
 }
 export interface SchedulePanel {
-	snapshot(ctx: ExtensionContext): ScheduleSnapshot;
+	snapshot(ctx: ExtensionContext): Promise<ScheduleSnapshot>;
 	/** What creating the task would do, or why it cannot be; `fingerprint` names the task the summary shows. */
-	preview(ctx: ExtensionContext, form: ScheduleForm): { summary?: string; error?: string; fingerprint?: string };
+	preview(
+		ctx: ExtensionContext,
+		form: ScheduleForm,
+	): Promise<{ summary?: string; error?: string; fingerprint?: string }>;
 	/** Creates the task the preview with this `fingerprint` showed; a form that no longer gives it is refused. */
-	create(ctx: ExtensionContext, form: ScheduleForm, fingerprint: string | undefined): string | undefined;
-	pause(id: string, paused: boolean): string | undefined;
-	remove(id: string): string | undefined;
+	create(ctx: ExtensionContext, form: ScheduleForm, fingerprint: string | undefined): Promise<string | undefined>;
+	pause(id: string, paused: boolean): Promise<string | undefined>;
+	remove(id: string): Promise<string | undefined>;
 }
 const schedulePanels = new WeakMap<ExtensionContext["sessionManager"], SchedulePanel>();
 /** The schedule screen's data and operations for this context; undefined without the extension. */
@@ -245,10 +248,10 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 	const fail = (error: unknown) => (error instanceof Error ? error.message : String(error));
 	const known = (id: string): boolean => listScheduledTasks().some((task) => task.id === id);
 	/** The checks of `/schedule`'s questions, all at once. */
-	const draft = (
+	const draft = async (
 		ctx: ExtensionContext,
 		form: ScheduleForm,
-	): { task: ScheduledTask; next: { at: Date; normalized: string } } | { error: string } => {
+	): Promise<{ task: ScheduledTask; next: { at: Date; normalized: string } } | { error: string }> => {
 		const unsafe = unsafeLauncher(launcher, ctx.cwd);
 		if (unsafe) return { error: `${t("This Prism cannot schedule tasks:")} ${t(unsafe)}` };
 		const prompt = String(form.prompt ?? "").trim();
@@ -258,7 +261,7 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 		if (readScheduledTask(id)) return { error: fill("A task named {0} already exists.", id) };
 		const onCalendar = String(form.when ?? "").trim();
 		if (!onCalendar) return { error: t("When? A systemd calendar expression") };
-		const next = nextElapse(onCalendar, systemd);
+		const next = await nextElapse(onCalendar, systemd);
 		if ("error" in next) return { error: `${t("Invalid schedule:")} ${next.error}` };
 		const hosts = parseHosts(String(form.hosts ?? ""));
 		if ("error" in hosts) return { error: hosts.error };
@@ -283,18 +286,20 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 		};
 	};
 	return {
-		snapshot: (ctx) => {
+		snapshot: async (ctx) => {
 			const unsafe = unsafeLauncher(launcher, ctx.cwd);
+			const tasks = listScheduledTasks();
+			const enabled = await Promise.all(tasks.map((task) => taskEnabled(task.id, systemd)));
 			return {
 				...(unsafe ? { unsafe: `${t("This Prism cannot schedule tasks:")} ${t(unsafe)}` } : {}),
-				tasks: listScheduledTasks().map((task) => {
+				tasks: tasks.map((task, index) => {
 					const records = lastRuns(task.id);
 					return {
 						id: task.id,
 						when: task.onCalendar,
 						prompt: task.prompt,
 						cwd: task.cwd,
-						active: taskEnabled(task.id, systemd) !== false,
+						active: enabled[index] !== false,
 						runs: records.map((run, index) => describeRun(run, index === records.length - 1)),
 						limits: fill(
 							"Limits per run: {0} min, {1} tool calls.",
@@ -306,8 +311,8 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 				labels: scheduleLabels(),
 			};
 		},
-		preview: (ctx, form) => {
-			const made = draft(ctx, form);
+		preview: async (ctx, form) => {
+			const made = await draft(ctx, form);
 			return "error" in made
 				? made
 				: {
@@ -315,33 +320,33 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 						fingerprint: taskFingerprint(made.task),
 					};
 		},
-		create: (ctx, form, fingerprint) => {
-			const made = draft(ctx, form);
+		create: async (ctx, form, fingerprint) => {
+			const made = await draft(ctx, form);
 			if ("error" in made) return made.error;
 			// fork: the window's form stays editable while its summary is
 			// prepared; only the task that summary showed is created.
 			if (fingerprint !== taskFingerprint(made.task))
 				return t("The task is not the one its summary showed. Review it again before creating it.");
 			try {
-				installTask(made.task, systemd, undefined, launcher);
+				await installTask(made.task, systemd, undefined, launcher);
 				return undefined;
 			} catch (error) {
 				return fail(error);
 			}
 		},
-		pause: (id, paused) => {
+		pause: async (id, paused) => {
 			if (!known(id)) return fill("No scheduled task named {0}.", id);
 			try {
-				setTaskPaused(id, paused, systemd);
+				await setTaskPaused(id, paused, systemd);
 				return undefined;
 			} catch (error) {
 				return fail(error);
 			}
 		},
-		remove: (id) => {
+		remove: async (id) => {
 			if (!known(id)) return fill("No scheduled task named {0}.", id);
 			try {
-				removeTask(id, systemd);
+				await removeTask(id, systemd);
 				return undefined;
 			} catch (error) {
 				return fail(error);
@@ -399,7 +404,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				if (mode === undefined || mode === "safe")
 					throw new Error("Scheduled tasks cannot be proposed in safe mode.");
 			}
-			installTask(task, systemd, undefined, launcher);
+			await installTask(task, systemd, undefined, launcher);
 			return true;
 		};
 
@@ -425,7 +430,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			}
 			const onCalendar = await askWhen(ctx);
 			if (!onCalendar) return;
-			const next = nextElapse(onCalendar, systemd);
+			const next = await nextElapse(onCalendar, systemd);
 			if ("error" in next) {
 				ctx.ui.notify(`${t("Invalid schedule:")} ${next.error}`, "error");
 				return;
@@ -484,7 +489,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 		};
 
 		const manage = async (ctx: ExtensionContext, task: ScheduledTask): Promise<void> => {
-			const enabled = taskEnabled(task.id, systemd);
+			const enabled = await taskEnabled(task.id, systemd);
 			const records = lastRuns(task.id);
 			const runs = records.map((run, index) => `  ${describeRun(run, index === records.length - 1)}`);
 			const pause = t("Pause");
@@ -501,7 +506,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			);
 			try {
 				if (choice === pause || choice === resume) {
-					setTaskPaused(task.id, choice === pause, systemd);
+					await setTaskPaused(task.id, choice === pause, systemd);
 					ctx.ui.notify(
 						fill(choice === pause ? "Scheduled task {0} paused." : "Scheduled task {0} resumed.", task.id),
 						"info",
@@ -510,7 +515,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 					const sure = t("Remove the task and its units");
 					if ((await ctx.ui.select(fill("Remove scheduled task {0}?", task.id), [sure, t("Cancel")])) !== sure)
 						return;
-					removeTask(task.id, systemd);
+					await removeTask(task.id, systemd);
 					ctx.ui.notify(fill("Scheduled task {0} removed.", task.id), "info");
 				}
 			} catch (error) {
@@ -551,7 +556,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				if (!validTaskId(params.name))
 					throw new Error("Invalid name: lower case letters, digits and dashes, 40 at most.");
 				if (readScheduledTask(params.name)) throw new Error(`A task named ${params.name} already exists.`);
-				const next = nextElapse(params.when, systemd);
+				const next = await nextElapse(params.when, systemd);
 				if ("error" in next) throw new Error(`Invalid schedule: ${next.error}`);
 				const hosts = parseHosts((params.hosts ?? []).join(","));
 				if ("error" in hosts) throw new Error(hosts.error);

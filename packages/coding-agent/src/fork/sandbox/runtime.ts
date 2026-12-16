@@ -134,6 +134,17 @@ export function brokenSandboxReason(sandbox: BrokenSandbox): string {
 /** fork: each session's private /tmp, by session id. */
 const sessionTmps = new Map<string, string>();
 let exitHooked = false;
+/** Set by a mode that ends the process itself on SIGINT, through process.exit (RPC): the "exit" hook cleans up. */
+let sigintEndsWithExit = false;
+
+/**
+ * fork: RPC mode stops on SIGINT as on SIGTERM, settling and saving the cut turn first. The SIGINT hook
+ * below must then neither remove the /tmp of a command still running nor send SIGINT again: that second delivery
+ * found no handler left and ended the process before the turn was saved.
+ */
+export function setSigintEndsWithExit(): void {
+	sigintEndsWithExit = true;
+}
 
 /**
  * a custom agent works in the /tmp of the session that started it, which
@@ -226,6 +237,7 @@ export function sessionTmpDir(sessionId: string): string {
 		// SIGINT (ctrl+c in print mode) ends Prism without an "exit" event, so nothing would clean up. Clean up,
 		// then send the signal again: the handlers that remain end the process as they would have.
 		process.once("SIGINT", () => {
+			if (sigintEndsWithExit) return;
 			removeSessionTmps();
 			process.kill(process.pid, "SIGINT");
 		});

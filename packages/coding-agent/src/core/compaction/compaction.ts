@@ -502,7 +502,13 @@ export function findCutPoint(
 	}
 
 	// Determine if this is a split turn
-	const cutEntry = entries[cutIndex];
+	// fork: as in findProjectedCutPoint, judge the split from the first kept entry the model sees, not from
+	// metadata pulled in above, or a complete earlier turn is reported as a split turn.
+	let turnCheckIndex = cutIndex;
+	while (turnCheckIndex < endIndex - 1 && sessionEntryToContextMessages(entries[turnCheckIndex]).length === 0)
+		turnCheckIndex++;
+	if (sessionEntryToContextMessages(entries[turnCheckIndex]).length === 0) turnCheckIndex = cutIndex;
+	const cutEntry = entries[turnCheckIndex];
 	const startsTurn = isTurnStartEntry(cutEntry);
 	const turnStartIndex = startsTurn ? -1 : findTurnStartIndex(entries, cutIndex, startIndex);
 
@@ -858,14 +864,24 @@ function findProjectedCutPoint(
 		suffix.every(
 			(entry) => entry.sourceEntry.type !== "compaction" && (!isIntrinsicallyVisible(entry) || isOmitted(entry)),
 		);
-	if (isRecoveryOmissionSuffix) cutIndex++;
+	// fork: the retry must still receive the request it answers. Advance past it only when it is all that is
+	// left to compact; when earlier context can be summarized instead, keep the request as it was sent.
+	const hasEarlierContext = entries
+		.slice(startIndex, cutIndex)
+		.some((entry) => getMessagesFromProjectedEntryForCompaction(entry).length > 0);
+	if (isRecoveryOmissionSuffix && !hasEarlierContext) cutIndex++;
 
 	while (cutIndex > startIndex) {
 		const previous = entries[cutIndex - 1];
 		if (previous.sourceEntry.type === "compaction" || previous.messages.length > 0) break;
 		cutIndex--;
 	}
-	const startsTurn = isProjectedTurnStart(entries[cutIndex]);
+	// fork: metadata pulled in above (custom entries, model changes) sits between two turns; judge the split
+	// from the first kept entry the model sees, or a complete earlier turn is summarized as a split turn.
+	let turnCheckIndex = cutIndex;
+	while (turnCheckIndex < endIndex - 1 && entries[turnCheckIndex].messages.length === 0) turnCheckIndex++;
+	if (entries[turnCheckIndex].messages.length === 0) turnCheckIndex = cutIndex;
+	const startsTurn = isProjectedTurnStart(entries[turnCheckIndex]);
 	const turnStartIndex = startsTurn ? -1 : findProjectedTurnStartIndex(entries, cutIndex, startIndex);
 	return {
 		firstKeptEntryIndex: cutIndex,

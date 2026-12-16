@@ -6,7 +6,7 @@
  * writes the units; never a model's tool call, and never `loginctl enable-linger`.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -257,37 +257,65 @@ export interface SystemdUser {
 	/** The user's unit folder (`~/.config/systemd/user`). */
 	unitDir(): string;
 	/** `systemctl --user <args>`. */
-	systemctl(args: string[]): { ok: boolean; output: string };
+	systemctl(args: string[]): Promise<{ ok: boolean; output: string }>;
 	/** `systemd-analyze <args>`. */
-	analyze(args: string[]): { ok: boolean; output: string };
+	analyze(args: string[]): Promise<{ ok: boolean; output: string }>;
 }
 
-/** fork: `command` is found by the host-program rule, as `notify-send` here. */
-function run(command: string, args: string[]): { ok: boolean; output: string } {
-	const result = spawnSync(hostCommand(command), args, {
-		encoding: "utf8",
-		timeout: 30_000,
-		env: { ...process.env, LC_ALL: "C", SYSTEMD_PAGER: "", SYSTEMD_COLORS: "0" },
+/**
+ * fork: `command` is found by the host-program rule, as `notify-send` here.
+ * fork: never waited for synchronously. A user systemd that does not run its jobs kept
+ * `systemctl enable --now` waiting until the time limit, and Prism froze that long, twice per failed creation.
+ */
+export function runHostCommand(
+	command: string,
+	args: string[],
+	timeoutMs = 30_000,
+): Promise<{ ok: boolean; output: string }> {
+	return new Promise((resolve) => {
+		let output = "";
+		let timedOut = false;
+		const child = spawn(hostCommand(command), args, {
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, LC_ALL: "C", SYSTEMD_PAGER: "", SYSTEMD_COLORS: "0" },
+		});
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGKILL");
+		}, timeoutMs);
+		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			output += chunk;
+		});
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			output += chunk;
+		});
+		const done = (ok: boolean, extra = "") => {
+			clearTimeout(timer);
+			resolve({ ok, output: `${output}${extra}`.trim() });
+		};
+		child.on("error", (error) => done(false, String(error)));
+		child.on("close", (code) =>
+			done(
+				!timedOut && code === 0,
+				timedOut ? `\n${fill("{0} did not answer within {1} seconds.", command, String(timeoutMs / 1000))}` : "",
+			),
+		);
 	});
-	return {
-		ok: result.status === 0,
-		output: `${result.stdout ?? ""}${result.stderr ?? ""}${result.error ? String(result.error) : ""}`.trim(),
-	};
 }
 
 export const realSystemd: SystemdUser = {
 	unitDir: () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user"),
-	systemctl: (args) => run("systemctl", ["--user", ...args]),
-	analyze: (args) => run("systemd-analyze", args),
+	systemctl: (args) => runHostCommand("systemctl", ["--user", ...args]),
+	analyze: (args) => runHostCommand("systemd-analyze", args),
 };
 
 /** The next time `expression` elapses after `after`, or why systemd rejects it. */
-export function nextElapse(
+export async function nextElapse(
 	expression: string,
 	systemd: SystemdUser,
 	after = new Date(),
-): { at: Date; normalized: string } | { error: string } {
-	const result = systemd.analyze([
+): Promise<{ at: Date; normalized: string } | { error: string }> {
+	const result = await systemd.analyze([
 		"calendar",
 		`--base-time=@${Math.floor(after.getTime() / 1000)}`,
 		"--iterations=1",
@@ -366,12 +394,12 @@ export function unsafeLauncher(launcher: PrismLauncher, cwd: string, home = home
 }
 
 /** Writes the units, then enables and starts the timer. Called only from /schedule, after the user confirmed. */
-export function installTask(
+export async function installTask(
 	task: ScheduledTask,
 	systemd: SystemdUser,
 	agentDir?: string,
 	launcher: PrismLauncher = realLauncher,
-): void {
+): Promise<void> {
 	const unsafe = unsafeLauncher(launcher, task.cwd);
 	if (unsafe) throw new Error(unsafe);
 	const dir = systemd.unitDir();
@@ -390,13 +418,13 @@ export function installTask(
 			writeFileSync(join(dir, unitName(task.id, kind)), text, { mode: 0o644 });
 			written.push(join(dir, unitName(task.id, kind)));
 		}
-		systemctlOrThrow(systemd, ["daemon-reload"]);
+		await systemctlOrThrow(systemd, ["daemon-reload"]);
 		enabling = true;
-		systemctlOrThrow(systemd, ["enable", "--now", unitName(task.id, "timer")]);
+		await systemctlOrThrow(systemd, ["enable", "--now", unitName(task.id, "timer")]);
 	} catch (error) {
 		// review, point 5: a task that failed to install leaves nothing behind that could still run.
 		if (enabling) {
-			const undo = systemd.systemctl(["disable", "--now", unitName(task.id, "timer")]);
+			const undo = await systemd.systemctl(["disable", "--now", unitName(task.id, "timer")]);
 			// Its timer's state is unknown: the task and its units stay, so /schedule shows it and can remove it.
 			if (!undo.ok) {
 				throw new Error(
@@ -405,24 +433,24 @@ export function installTask(
 			}
 		}
 		for (const path of written) rmSync(path, { force: true });
-		if (enabling) systemd.systemctl(["daemon-reload"]);
+		if (enabling) await systemd.systemctl(["daemon-reload"]);
 		removeScheduledTaskFiles(task.id, agentDir);
 		throw error;
 	}
 }
 
-function systemctlOrThrow(systemd: SystemdUser, args: string[]): void {
-	const result = systemd.systemctl(args);
+async function systemctlOrThrow(systemd: SystemdUser, args: string[]): Promise<void> {
+	const result = await systemd.systemctl(args);
 	if (!result.ok) throw new Error(`systemctl --user ${args.join(" ")}: ${result.output}`);
 }
 
-export function setTaskPaused(id: string, paused: boolean, systemd: SystemdUser): void {
-	systemctlOrThrow(systemd, [paused ? "disable" : "enable", "--now", unitName(id, "timer")]);
+export async function setTaskPaused(id: string, paused: boolean, systemd: SystemdUser): Promise<void> {
+	await systemctlOrThrow(systemd, [paused ? "disable" : "enable", "--now", unitName(id, "timer")]);
 }
 
 /** Whether the timer is enabled; undefined when systemd cannot tell. */
-export function taskEnabled(id: string, systemd: SystemdUser): boolean | undefined {
-	const result = systemd.systemctl(["is-enabled", unitName(id, "timer")]);
+export async function taskEnabled(id: string, systemd: SystemdUser): Promise<boolean | undefined> {
+	const result = await systemd.systemctl(["is-enabled", unitName(id, "timer")]);
 	const state = result.output.split("\n")[0]?.trim();
 	return state === "enabled" ? true : state === "disabled" ? false : undefined;
 }
@@ -431,13 +459,13 @@ export function taskEnabled(id: string, systemd: SystemdUser): boolean | undefin
  * Stops and disables the timer, removes both units and the task. Throws, keeping the task, when systemd could not
  * stop the timer, so a removal is never reported while the task can still run. Removing again finishes the job.
  */
-export function removeTask(id: string, systemd: SystemdUser, agentDir?: string): void {
+export async function removeTask(id: string, systemd: SystemdUser, agentDir?: string): Promise<void> {
 	const dir = systemd.unitDir();
 	if (existsSync(join(dir, unitName(id, "timer"))))
-		systemctlOrThrow(systemd, ["disable", "--now", unitName(id, "timer")]);
+		await systemctlOrThrow(systemd, ["disable", "--now", unitName(id, "timer")]);
 	rmSync(join(dir, unitName(id, "timer")), { force: true });
 	rmSync(join(dir, unitName(id, "service")), { force: true });
-	systemctlOrThrow(systemd, ["daemon-reload"]);
+	await systemctlOrThrow(systemd, ["daemon-reload"]);
 	removeScheduledTaskFiles(id, agentDir);
 }
 
@@ -526,10 +554,10 @@ function takeLock(id: string, agentDir?: string): boolean {
  * `prism --scheduled <id>`: the arguments of the unattended run, or the exit code when it must not run (unknown
  * task, sandbox off, a run still going, a late run only reported). Runs before the session starts; main.ts calls it.
  */
-export function prepareScheduledRun(
+export async function prepareScheduledRun(
 	args: string[],
 	options: { systemd?: SystemdUser; agentDir?: string; now?: Date; chdir?: (dir: string) => void } = {},
-): { args: string[] } | { exit: number; message: string } | undefined {
+): Promise<{ args: string[] } | { exit: number; message: string } | undefined> {
 	const index = args.indexOf(`--${SCHEDULED_FLAG}`);
 	if (index === -1) return undefined;
 	const id = args[index + 1] ?? "";
@@ -547,7 +575,7 @@ export function prepareScheduledRun(
 	if (!existsSync(task.cwd)) return refuse(`the folder ${task.cwd} does not exist.`);
 	const now = options.now ?? new Date();
 	if (task.catchUp === "report") {
-		const scheduled = nextElapse(
+		const scheduled = await nextElapse(
 			task.onCalendar,
 			options.systemd ?? realSystemd,
 			new Date(now.getTime() - ON_TIME_MS),

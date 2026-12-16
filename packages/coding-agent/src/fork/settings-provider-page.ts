@@ -68,7 +68,11 @@ function providerActions(deps: ModelPageDeps, provider: string, models: readonly
 				: []),
 			{
 				id: "remove-server",
-				label: fill("Remove the server {0} and its {1} model(s)", provider, String(listed.length)),
+				// fork: one key per number, as `{0} step`/`{0} steps` (agents.ts).
+				label:
+					listed.length === 1
+						? fill("Remove the server {0} and its model", provider)
+						: fill("Remove the server {0} and its {1} models", provider, String(listed.length)),
 				confirm: t("Enter again removes the server and its models, Esc keeps them"),
 			},
 		];
@@ -88,9 +92,14 @@ function providerActions(deps: ModelPageDeps, provider: string, models: readonly
 /** One line on what the provider is, under its name. */
 function providerIntro(deps: ModelPageDeps, models: readonly Model<Api>[]): string {
 	const listed = serverList(deps, models);
+	if (listed?.length === 1) {
+		return t(
+			"A server added with /login: Prism lists the one model it read from it. What applies to the server is here; the model's page has its own settings.",
+		);
+	}
 	return listed
 		? fill(
-				"A server added with /login: Prism lists the {0} model(s) it read from it. What applies to all of them is here; each model's page has its own settings.",
+				"A server added with /login: Prism lists the {0} models it read from it. What applies to all of them is here; each model's page has its own settings.",
 				String(listed.length),
 			)
 		: t("Signed in with /login. Its models come from Prism's catalog; each model's page has its own settings.");
@@ -482,8 +491,8 @@ export function providerItems(
 					? t("Enter opens the server's page: update its model list or remove it.")
 					: t("Enter opens the provider's page: log out of it."),
 				currentValue: listed
-					? fill("server · {0} model(s)", String(listed.length))
-					: fill("signed in · {0} model(s)", String(own.length)),
+					? fill(listed.length === 1 ? "server · {0} model" : "server · {0} models", String(listed.length))
+					: fill(own.length === 1 ? "signed in · {0} model" : "signed in · {0} models", String(own.length)),
 				submenu: (_value: string, done: (value?: string) => void) =>
 					new ProviderPage(deps, provider, {
 						defaultModel: context.defaultModel,

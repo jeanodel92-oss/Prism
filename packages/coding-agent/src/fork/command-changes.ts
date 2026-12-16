@@ -21,12 +21,30 @@
  * Background tasks the model starts are not tracked: they run alongside later commands, so no before/after pair
  * belongs to them.
  *
+ * The private folder holds plain (zlib) copies of the files that differ from the user's index, unlike /undo's backups,
+ * which are encrypted (secrets.md): checkpoints.ts seals the "before" content of a command's changes as soon as the
+ * command ends, so /undo, after a resume too, never reads this folder. It is the maintainer's alone (folders 0700, files
+ * 0600, whatever the umask or the repository's `core.sharedRepository`), emptied at the end of each prompt run (owner,
+ * 2026-12-15: between runs it keeps no earlier content of a file; the next run's first snapshot hashes the files that
+ * differ from the user's index again), removed when the session ends, and a crashed session's is removed when the next
+ * session starts (pruneOrphanCommandGit).
+ *
  * One tracker per session, shared by the checkpoints and files modules: the first one that asks takes the snapshot,
  * the other gets the same result.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	type Dirent,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	rmdirSync,
+	rmSync,
+} from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 import { getAgentDir } from "../config.ts";
@@ -123,6 +141,12 @@ export interface CommandChangeTracker {
 	note(): string;
 	/** The turn ended: a call blocked before it ran never gets its "after". */
 	endTurn(): void;
+	/**
+	 * The prompt run ended (agent_end): the private folder is emptied, so between runs it holds no copy of a file's
+	 * earlier content. Every "before" content a checkpoint needed was read and sealed during the
+	 * run, in the command's tool_result.
+	 */
+	endRun(): void;
 	/** Drops the session's private Git folder. */
 	stop(): void;
 }
@@ -414,11 +438,17 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 		GIT_LITERAL_PATHSPECS: "1",
 		GIT_TERMINAL_PROMPT: "0",
 	});
-	/** Git as Prism runs it on the host; optional locks are allowed, they only write the private index. */
+	/**
+	 * Git as Prism runs it on the host; optional locks are allowed, they only write the private index. The objects and
+	 * the index it writes are the maintainer's alone (0600, folders 0700), even in a repository shared with a group.
+	 */
 	const gitFor = (top: string) => {
 		const git = hostGit(top);
 		return git
-			? { program: git.program, options: git.options.filter((o) => o !== "--no-optional-locks") }
+			? {
+					program: git.program,
+					options: [...git.options.filter((o) => o !== "--no-optional-locks"), "-c", "core.sharedRepository=0600"],
+				}
 			: undefined;
 	};
 
@@ -430,8 +460,9 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 		mkdirSync(privateObjects(), { recursive: true, mode: 0o700 });
 		hashed = 0;
 		try {
-			// The user's index as a stat cache: what it already matches is not hashed again.
+			// The user's index as a stat cache: what it already matches is not hashed again. The copy keeps its mode.
 			copyFileSync(found.index, privateIndex());
+			chmodSync(privateIndex(), 0o600);
 		} catch {
 			// No index yet (no commit, nothing added): Git starts from an empty one.
 		}
@@ -783,6 +814,14 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 		},
 		endTurn() {
 			befores.clear();
+		},
+		endRun() {
+			const current = repo;
+			if (!current || hashed === 0) return;
+			// After the Git commands still queued (a checkpoint's read of "before" contents included).
+			void exclusive(async () => {
+				if (repo === current && befores.size === 0) resetPrivate(current);
+			});
 		},
 		stop() {
 			if (!found) return;

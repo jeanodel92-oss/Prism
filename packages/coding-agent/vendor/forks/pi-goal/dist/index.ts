@@ -1673,6 +1673,8 @@ function prismRegisterGoalBridge(pi, runtime, commands) {
   const bridge = {
     current: () => runtime.activeGoal && runtime.activeGoal.status !== "complete" ? { text: runtime.activeGoal.text, status: runtime.activeGoal.status } : void 0,
     clear: (ctx) => commands.clearGoal(ctx),
+    // prism-fork: Plan mode pauses a running goal instead of clearing it.
+    pause: (ctx) => commands.pauseGoal(ctx),
     start: (objective, ctx) => commands.startGoal(objective, void 0, ctx)
   };
   pi.on("session_start", () => {

@@ -27,7 +27,7 @@ import { androidAppQr } from "./android-app.js";
 import { projectScreen } from "./project-screen.js";
 import { followPointer } from "./light.js";
 import { openMenu } from "./popup-menu.js";
-import { folderRows, groupSessions, isUnfolded, moveFolder, orderGroups, projectLabels } from "./session-groups.js";
+import { bringForward, folderRows, groupSessions, isUnfolded, moveFolder, orderGroups, projectLabels } from "./session-groups.js";
 import { SessionView } from "./session.js";
 import { SettingsDialog } from "./settings-dialog.js";
 import { SideMenu } from "./side-menu.js";
@@ -47,6 +47,8 @@ const FOLDS_KEY = "prism.gui.projectFolds";
 const ORDER_KEY = "prism.gui.projectOrder";
 const PINNED_KEY = "prism.gui.pinnedSessions";
 const ARCHIVED_KEY = "prism.gui.archivedSessions";
+// fork: the folders pinned in the side menu, which never move on their own.
+const PINNED_FOLDERS_KEY = "prism.gui.pinnedFolders";
 // The archived sessions' own heading, folded like a folder's (a key no folder path can be).
 const ARCHIVED_FOLD = "prism:archived";
 
@@ -112,6 +114,7 @@ class App {
 		this.folderOrder = loadList(ORDER_KEY);
 		this.pinned = new Set(loadList(PINNED_KEY));
 		this.archived = new Set(loadList(ARCHIVED_KEY));
+		this.pinnedFolders = new Set(loadList(PINNED_FOLDERS_KEY));
 		// Changed by each of this window's own changes to the marks: a list read before one is not taken over it.
 		this.marksEpoch = 0;
 		this.footerFit = Number.POSITIVE_INFINITY; // how many pinned commands the footer last had room for
@@ -309,6 +312,7 @@ class App {
 		// The history covers every folder: it stays on screen while the new conversation's engine starts and
 		// cannot list it yet, instead of "no saved sessions".
 		if (changed) this.refreshHistory();
+		if (changed) this.#bringForward(view.cwd);
 		view.lastActive = performance.now();
 		if (view.suspended) this.#wakeShown(view);
 		document.body.classList.remove("sidebar-open");
@@ -546,14 +550,28 @@ class App {
 	}
 
 	/** A folder's heading in the side menu: its list folds or unfolds, and stays so (FOLDS_KEY). */
-	#foldProject(cwd, unfolded) {
+	#foldProject(cwd, unfolded, render = true) {
 		this.foldChoices[cwd] = unfolded;
 		try {
 			localStorage.setItem(FOLDS_KEY, JSON.stringify(this.foldChoices));
 		} catch {
 			// Then for this run only.
 		}
-		this.render();
+		if (render) this.render();
+	}
+
+	/**
+	 * fork: the folder of the conversation put on screen unfolds, and comes first of the folders
+	 * that are not pinned. A conversation started in a folder at the bottom of the list was folded away once left.
+	 */
+	#bringForward(cwd) {
+		if (!cwd) return;
+		if (this.foldChoices[cwd] === false) this.#foldProject(cwd, true, false);
+		const shown = [...$("session-groups").querySelectorAll(".project-group:not(.archived-group)")].map((section) => section.dataset.cwd);
+		const order = bringForward(this.folderOrder, shown, cwd, this.pinnedFolders);
+		if (!order) return;
+		this.folderOrder = order;
+		this.#keep(ORDER_KEY, order);
 	}
 
 	/** A folder's "more" button: all its saved conversations. */
@@ -574,7 +592,7 @@ class App {
 		}
 		this.marksEpoch++;
 		this.render();
-		const marks = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived] };
+		const marks = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived], pinnedFolders: [...this.pinnedFolders] };
 		this.#savedSessionsEngine(undefined)
 			.then((engine) => engine.request({ type: "sessions_marks", ...marks }))
 			.catch((error) => this.toast(String(error?.message ?? error), "error"));
@@ -586,10 +604,12 @@ class App {
 	 * Whether anything changed.
 	 */
 	#adoptMarks(marks) {
-		const local = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived] };
+		const local = { order: this.folderOrder, pinned: [...this.pinned], archived: [...this.archived], pinnedFolders: [...this.pinnedFolders] };
+		// An engine of fork.13.1 keeps no pinned folders: this window's stay.
+		marks = { ...marks, pinnedFolders: marks.pinnedFolders ?? local.pinnedFolders };
 		const first = !this.marksRead;
 		this.marksRead = true;
-		const empty = (m) => m.order.length + m.pinned.length + m.archived.length === 0;
+		const empty = (m) => m.order.length + m.pinned.length + m.archived.length + m.pinnedFolders.length === 0;
 		if (first && empty(marks) && !empty(local)) {
 			this.#keep(PINNED_KEY, this.pinned);
 			return false;
@@ -598,7 +618,8 @@ class App {
 		this.folderOrder = marks.order;
 		this.pinned = new Set(marks.pinned);
 		this.archived = new Set(marks.archived);
-		for (const [key, list] of [[ORDER_KEY, marks.order], [PINNED_KEY, marks.pinned], [ARCHIVED_KEY, marks.archived]]) {
+		this.pinnedFolders = new Set(marks.pinnedFolders);
+		for (const [key, list] of [[ORDER_KEY, marks.order], [PINNED_KEY, marks.pinned], [ARCHIVED_KEY, marks.archived], [PINNED_FOLDERS_KEY, marks.pinnedFolders]]) {
 			try {
 				localStorage.setItem(key, JSON.stringify(list));
 			} catch {
@@ -695,6 +716,77 @@ class App {
 			await new Promise((done) => setTimeout(done, 200));
 		}
 		throw new Error(t("engineGone"));
+	}
+
+	/**
+	 * fork: a folder's menu (right click on its heading). Pinned, it never moves on its own.
+	 * Deleted: its conversations, open, saved and archived, go as one session's delete does (to the trash when there is
+	 * one), and the folder leaves the list; the folder on disk is not touched.
+	 */
+	#folderMenu(anchor, group, name) {
+		const cwd = group.cwd;
+		const pinned = this.pinnedFolders.has(cwd);
+		const open = this.sessions.filter((view) => view.cwd === cwd);
+		const openPaths = new Set(open.map((view) => view.path).filter(Boolean));
+		const saved = (this.history ?? []).filter((s) => s.cwd === cwd && !openPaths.has(s.path));
+		const count = open.length + saved.length;
+		const remove = async () => {
+			for (const view of open) await this.closeSession(view);
+			const paths = [...openPaths, ...saved.map((s) => s.path)];
+			let failed = 0;
+			if (paths.length) {
+				const engine = await this.#savedSessionsEngine(undefined);
+				for (const path of paths) {
+					const answer = await engine.request({ type: "sessions_delete", path });
+					if (answer.error) failed++;
+					this.pinned.delete(path);
+					this.archived.delete(path);
+				}
+			}
+			this.pinnedFolders.delete(cwd);
+			this.folderOrder = this.folderOrder.filter((other) => other !== cwd);
+			delete this.foldChoices[cwd];
+			try {
+				localStorage.setItem(FOLDS_KEY, JSON.stringify(this.foldChoices));
+			} catch {
+				// Then for this run only.
+			}
+			// Each keeps its list here; the last sends them all to the engine.
+			for (const [key, list] of [[PINNED_KEY, this.pinned], [ARCHIVED_KEY, this.archived], [PINNED_FOLDERS_KEY, this.pinnedFolders], [ORDER_KEY, this.folderOrder]]) this.#keep(key, list);
+			this.toast(failed ? t("folderDeletedSome", paths.length - failed, failed) : t("folderDeleted", name), failed ? "warning" : "info");
+			// Gone from the list now, even when the conversation on screen has no engine to list them again.
+			const gone = new Set(paths);
+			this.history = (this.history ?? []).filter((s) => !gone.has(s.path));
+			this.render();
+			await this.refreshHistory();
+		};
+		openMenu(
+			anchor,
+			[
+				{
+					id: "pin",
+					label: t(pinned ? "folderUnpin" : "folderPin"),
+					run: () => {
+						if (pinned) this.pinnedFolders.delete(cwd);
+						else this.pinnedFolders.add(cwd);
+						this.#keep(PINNED_FOLDERS_KEY, this.pinnedFolders);
+					},
+				},
+				"-",
+				{
+					id: "delete",
+					label: t("folderDelete"),
+					danger: true,
+					ask: {
+						text: t("folderDeleteAsk", count, name),
+						confirm: t("folderDelete"),
+						danger: true,
+						run: () => remove().catch((error) => this.toast(String(error?.message ?? error), "error")),
+					},
+				},
+			],
+			() => this.render(),
+		);
 	}
 
 	/** A session's "…" in the side menu: `view` when it is open here, `saved` its history entry. */
@@ -1113,6 +1205,7 @@ class App {
 		const restore = () => {
 			if (command && !this.composerOf(view)) this.setComposerText(text, view);
 		};
+		const sentAt = performance.now();
 		try {
 			const sent = await view.prompt(text, { ...(behavior ? { behavior } : {}), ...(command ? {} : { attachments }) });
 			if (sent === false) restore();
@@ -1120,8 +1213,11 @@ class App {
 				if (!command) view.attachments = (view.attachments ?? []).filter((item) => !attachments.includes(item));
 				if (text.trim()) view.remember(text);
 				this.browsing = undefined;
-				// Only the sent text: what was typed while the engine answered stays, in this conversation or another.
-				if (!command && this.composerOf(view) === text) this.setComposerText("", view);
+				// Only the sent text: what was typed while the engine answered stays, in this conversation or another. A
+				// text the engine put back meanwhile stays too: a message it kept as a draft, as a question about a key
+				// pasted in it can.
+				const putBack = (view.editorTextSetAt ?? 0) > sentAt;
+				if (!command && !putBack && this.composerOf(view) === text) this.setComposerText("", view);
 				if (view === this.active) this.followEnd();
 			}
 		} catch (error) {
@@ -1535,6 +1631,7 @@ class App {
 		const groups = orderGroups(
 			groupSessions(this.sessions, past, (path) => savedAt.get(path)),
 			this.folderOrder,
+			this.pinnedFolders,
 		);
 		const labels = projectLabels(
 			groups.map((g) => g.cwd),
@@ -1565,6 +1662,7 @@ class App {
 				},
 				h("span", { class: "chevron", "aria-hidden": "true" }),
 				h("span", { class: "label", text: name }),
+				...pinMark(this.pinnedFolders.has(group.cwd)),
 			);
 			// a new session in this folder, as Claude Code's "+".
 			const add = group.cwd
@@ -1578,6 +1676,12 @@ class App {
 					})
 				: undefined;
 			const bar = h("div", { class: "project-bar" }, head, add);
+			// fork: a right click on a folder pins it or deletes its conversations.
+			if (group.cwd)
+				head.addEventListener("contextmenu", (event) => {
+					event.preventDefault();
+					this.#folderMenu(bar, group, name);
+				});
 			if (!unfolded) return h("section", { class: "project-group folded", "data-cwd": group.cwd }, bar);
 			const { rows: entries, more } = folderRows(group, this.pinned, this.allShown.has(group.cwd));
 			const rows = entries.map((entry) => (entry.kind === "open" ? openRow(entry.item, entry.pinned) : pastRow(entry.item, entry.pinned)));
@@ -1910,8 +2014,11 @@ class App {
 			},
 			has("goal") && {
 				name: "goal",
-				// The engine's words for a finished goal, in both languages.
-				on: goal !== undefined && !(view.keys?.goalDone ?? ["complete"]).includes(goal),
+				// The engine's words for a finished goal, and how a paused goal's status starts, in both languages.
+				on:
+					goal !== undefined &&
+					!(view.keys?.goalDone ?? ["complete"]).includes(goal) &&
+					!(view.keys?.goalPaused ?? []).some((prefix) => goal.startsWith(prefix)),
 				key: firstKey("app.goal.menu"),
 				work: () => view.prompt("/goal", { toggle: true }),
 			},

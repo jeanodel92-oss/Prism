@@ -740,12 +740,18 @@ body.dragging-folder * {
 	}
 }
 
-.session-list .pin-mark {
+.session-list .pin-mark,
+.project-head .pin-mark {
 	flex: none;
 	width: 0.4rem;
 	height: 0.4rem;
 	border-radius: 50%;
 	background: var(--ink-3);
+}
+
+/* A pinned folder's mark, after its name. */
+.project-head .pin-mark {
+	margin-left: 0.4rem;
 }
 
 /* a session's "…" menu (popup-menu.js). */
@@ -1903,6 +1909,7 @@ figure.code pre code {
 .tool-image {
 	display: block;
 	max-width: 100%;
+	height: auto;
 	margin-top: 0.5rem;
 	border: 1px solid var(--line);
 }
@@ -4443,4 +4450,27 @@ dialog .dialog-actions {
 
 .welcome-phone p {
 	margin: 0;
+}
+
+/* fork: a background task's end, one line and its log; the model's report folded. */
+.msg.custom.bg-ended {
+	font-size: 0.85rem;
+}
+
+.bg-ended-title {
+	font-weight: 600;
+}
+
+.bg-ended-log {
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	overflow-wrap: anywhere;
+}
+
+.bg-ended pre {
+	max-height: 20rem;
+	overflow: auto;
+	font-size: 0.75rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }

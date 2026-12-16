@@ -269,17 +269,77 @@ describe("fork: files changed by commands", () => {
 		const before = fingerprint(join(cwd, ".git"));
 		await bash("echo brand-new-content-1 > a.txt && echo brand-new-content-2 > b.txt && rm draft.txt");
 		const store = join(checkpointDir(harness.sessionManager)!, "command-git", "objects");
-		expect(readdirSync(store).length).toBeGreaterThan(0);
-		// The new contents are in the private store only.
+		// The new contents never reached the user's repository; the private store is emptied once the run ends.
 		const blob = git(cwd, "hash-object", "b.txt");
 		expect(existsSync(join(cwd, ".git", "objects", blob.slice(0, 2), blob.slice(2)))).toBe(false);
-		expect(existsSync(join(store, blob.slice(0, 2), blob.slice(2)))).toBe(true);
+		await vi.waitFor(() => expect(readdirSync(store)).toEqual([]));
 		await restore(turns()[0]!);
 		expect(readFileSync(join(cwd, "draft.txt"), "utf8")).toBe("draft\n");
 		expect(fingerprint(join(cwd, ".git"))).toEqual(before);
 		expect(git(cwd, "status", "--porcelain")).toBe("?? draft.txt");
 		await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 		await vi.waitFor(() => expect(existsSync(store)).toBe(false));
+	});
+
+	// Lot "sandbox": the private store holds plain copies, unlike /undo's encrypted backups (secrets.md). It is
+	// the maintainer's alone, even in a repository shared with a group, removed at the session's end, and /undo after a resume
+	// reads only the sealed backups.
+	it("keeps the private store owner-only, removes it at the end, and undoes a command after a resume without it", async () => {
+		const { harness, cwd, turns, restore, bash } = await engine({
+			repo: "commit",
+			setup: (dir) => {
+				writeFileSync(join(dir, "a.txt"), "a0\n");
+				git(dir, "config", "core.sharedRepository", "all");
+			},
+		});
+		// Untracked: its content before the command exists nowhere but in the private store and the backup.
+		writeFileSync(join(cwd, "draft.txt"), "draft-canary-before\n");
+		chmodSync(join(cwd, ".git", "index"), 0o644);
+		await bash("echo draft-canary-after > draft.txt");
+		const base = checkpointDir(harness.sessionManager)!;
+		const store = join(base, "command-git");
+		const modes: string[] = [];
+		const walk = (at: string) => {
+			const stat = lstatSync(at);
+			if (stat.mode & 0o077) modes.push(`${at} ${(stat.mode & 0o777).toString(8)}`);
+			if (stat.isDirectory()) for (const name of readdirSync(at)) walk(join(at, name));
+		};
+		// Emptied once the run ended; what stays (folders, the index) is the maintainer's alone.
+		await vi.waitFor(() => expect(readdirSync(join(store, "objects"))).toEqual([]));
+		walk(store);
+		expect(modes).toEqual([]);
+		// The backup is sealed: no plain copy of the content outside the private store.
+		const backups = readdirSync(base).filter((name) => name.endsWith(".snap"));
+		expect(backups.length).toBeGreaterThan(0);
+		for (const name of backups) expect(readFileSync(join(base, name)).includes("draft-canary-before")).toBe(false);
+
+		await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		await vi.waitFor(() => expect(existsSync(store)).toBe(false));
+		// Resumed: a new private store, without the earlier content; /undo restores it from the backup.
+		await harness.session.extensionRunner.emit({ type: "session_start", reason: "resume" });
+		const result = await restore(turns()[0]!);
+		expect(result).toEqual({ restored: 1, removed: 0, failed: [] });
+		expect(readFileSync(join(cwd, "draft.txt"), "utf8")).toBe("draft-canary-before\n");
+	});
+
+	// Owner, 2026-12-15: between prompt runs the private store keeps no earlier content of a file.
+	it("empties the private store after each run and still tracks and undoes the next run's commands", async () => {
+		const { harness, cwd, turns, restore, bash } = await engine({
+			repo: "commit",
+			setup: (dir) => writeFileSync(join(dir, "a.txt"), "a0\n"),
+		});
+		const objects = join(checkpointDir(harness.sessionManager)!, "command-git", "objects");
+		writeFileSync(join(cwd, "draft.txt"), "draft-1\n");
+		await bash("echo draft-2 > draft.txt");
+		await vi.waitFor(() => expect(readdirSync(objects)).toEqual([]));
+		await bash("echo draft-3 > draft.txt && echo a1 > a.txt");
+		await vi.waitFor(() => expect(readdirSync(objects)).toEqual([]));
+		// The newest run first: undoing it brings back the content the first run left, read from its sealed backup.
+		const all = turns();
+		expect(all.length).toBe(2);
+		expect(await restore(all[0]!)).toEqual({ restored: 2, removed: 0, failed: [] });
+		expect(readFileSync(join(cwd, "draft.txt"), "utf8")).toBe("draft-2\n");
+		expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("a0\n");
 	});
 
 	it("works in a repository without any commit", async () => {

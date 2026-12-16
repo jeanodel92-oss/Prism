@@ -635,7 +635,7 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 
 	// fork.9 (CAP-01): `prism --scheduled <id>`, started by the task's systemd timer, runs unattended.
-	const scheduled = prepareScheduledRun(args);
+	const scheduled = await prepareScheduledRun(args);
 	if (scheduled && "exit" in scheduled) {
 		console.error(scheduled.message);
 		process.exitCode = scheduled.exit;

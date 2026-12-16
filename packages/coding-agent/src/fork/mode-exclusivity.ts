@@ -7,9 +7,9 @@
  * `/goal`, the Goal menu, `/init`'s "plan first"), and each module asks this hook before it starts
  * (vendor/forks/pi-plan-mode/FORK.md, vendor/forks/pi-goal/FORK.md). No tool lets the model start either mode.
  *
- * "Goal on" is what the composer's Goal switch shows: a goal is set and not complete (a paused goal included), so
- * leaving Goal mode clears the goal. Leaving Plan mode is `/plan exit`: a proposed plan not kept is discarded, and
- * the question says so.
+ * Leaving Goal mode pauses a running goal (it used to clear it): `/goal resume` continues it,
+ * after asking to leave Plan mode. A goal that does not run (paused, blocked, out of budget) does not stop Plan mode,
+ * so no question. Leaving Plan mode is `/plan exit`: a proposed plan not kept is discarded, and the question says so.
  */
 import type { ExtensionContext } from "../core/extensions/types.ts";
 import { fill, t } from "./i18n/index.ts";
@@ -21,6 +21,8 @@ export interface GoalBridge {
 	current: () => { text: string; status: string } | undefined;
 	/** Clears the goal, as `/goal clear` does. */
 	clear: (ctx: ExtensionContext) => void;
+	/** Pauses the running goal, as `/goal pause` does. */
+	pause: (ctx: ExtensionContext) => void;
 	/** Starts a goal, as `/goal <objective>` does. */
 	start: (objective: string, ctx: ExtensionContext) => Promise<unknown>;
 }
@@ -45,20 +47,21 @@ export async function leaveOtherMode(mode: "plan" | "goal", ctx: ExtensionContex
 	if (mode === "plan") {
 		const goals = goalBridge();
 		const goal = goals?.current();
-		if (!goals || !goal || !ctx.isIdle()) return true;
+		// Only an active goal runs (a waiting one included); `/goal pause` takes only that one.
+		if (!goals || goal?.status !== "active" || !ctx.isIdle()) return true;
 		if (!ctx.hasUI)
-			throw new Error(t("Plan mode and Goal mode do not run together: clear the goal first (/goal clear)."));
+			throw new Error(t("Plan mode and Goal mode do not run together: pause the goal first (/goal pause)."));
 		const text = goal.text.length > GOAL_SHOWN ? `${goal.text.slice(0, GOAL_SHOWN - 1)}…` : goal.text;
 		const yes = await ctx.ui.confirm(
-			t("Leave Goal mode?"),
+			t("Pause the goal?"),
 			fill(
-				"Plan mode and Goal mode do not run together.\n\nGoal: {0}\n\nClear this goal and turn Plan mode on?",
+				"Plan mode and Goal mode do not run together.\n\nGoal: {0}\n\nPause this goal and turn Plan mode on? /goal resume continues it later.",
 				text,
 			),
 		);
 		if (!yes) return false;
-		goals.clear(ctx);
-		return goals.current() === undefined;
+		goals.pause(ctx);
+		return goals.current()?.status !== "active";
 	}
 	const plan = planBridge();
 	if (!plan?.enabled?.() || !plan.exit) return true;

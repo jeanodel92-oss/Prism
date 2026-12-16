@@ -12,6 +12,7 @@
  */
 
 import * as crypto from "node:crypto";
+import { isValidThinkingLevel } from "../../cli/args.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import type {
 	ExtensionUIContext,
@@ -34,6 +35,7 @@ import { setOnboardingHost } from "../../fork/onboarding.ts";
 import { handleBuiltinCommand } from "../../fork/rpc-builtins.ts";
 import { handleKeysCommand } from "../../fork/rpc-keys.ts";
 import { RpcViews } from "../../fork/rpc-views.ts";
+import { setSigintEndsWithExit } from "../../fork/sandbox/runtime.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { type Theme, theme } from "../interactive/theme/theme.ts";
 import { toJsonEvent } from "../json-event.ts";
@@ -60,6 +62,11 @@ export type {
 
 // fork: under the window's two seconds before it kills the engine.
 const SHUTDOWN_TURN_MS = 1500;
+
+/** The steering and follow-up modes the agent knows. */
+const isQueueMode = (mode: unknown): mode is "all" | "one-at-a-time" => mode === "all" || mode === "one-at-a-time";
+const invalidQueueMode = (mode: unknown): string =>
+	`Invalid mode: ${JSON.stringify(mode) ?? String(mode)} (expected "all" or "one-at-a-time")`;
 
 /**
  * Run in RPC mode.
@@ -410,7 +417,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 	};
 
 	const registerSignalHandlers = (): void => {
-		const signals: NodeJS.Signals[] = ["SIGTERM"];
+		// fork: SIGINT (Ctrl-C reaching the engine's process group) stops the engine as
+		// SIGTERM does, saving the cut turn; Node's default ended the process before the turn was settled.
+		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];
+		setSigintEndsWithExit();
 		if (process.platform !== "win32") {
 			signals.push("SIGHUP");
 		}
@@ -418,7 +428,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 		for (const signal of signals) {
 			const handler = () => {
 				killTrackedDetachedChildren();
-				void shutdown(signal === "SIGHUP" ? 129 : 143, signal);
+				void shutdown(signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143, signal);
 			};
 			process.on(signal, handler);
 			signalCleanupHandlers.push(() => process.off(signal, handler));
@@ -543,7 +553,15 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			// =================================================================
 
 			case "set_thinking_level": {
-				session.setThinkingLevel(command.level);
+				// fork: an unknown level was applied (clamped by the model) and answered success.
+				const level: unknown = command.level;
+				if (typeof level !== "string" || !isValidThinkingLevel(level))
+					return error(
+						id,
+						"set_thinking_level",
+						`Invalid thinking level: ${JSON.stringify(level) ?? String(level)} (expected one of off, minimal, low, medium, high, xhigh, max)`,
+					);
+				session.setThinkingLevel(level);
 				return success(id, "set_thinking_level");
 			}
 
@@ -564,12 +582,15 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			// Queue Modes
 			// =================================================================
 
+			// fork: any other mode was saved in the settings, then read as "one-at-a-time".
 			case "set_steering_mode": {
+				if (!isQueueMode(command.mode)) return error(id, "set_steering_mode", invalidQueueMode(command.mode));
 				session.setSteeringMode(command.mode);
 				return success(id, "set_steering_mode");
 			}
 
 			case "set_follow_up_mode": {
+				if (!isQueueMode(command.mode)) return error(id, "set_follow_up_mode", invalidQueueMode(command.mode));
 				session.setFollowUpMode(command.mode);
 				return success(id, "set_follow_up_mode");
 			}
@@ -813,7 +834,7 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 		await runtimeHost.dispose();
 		detachInput();
 		process.stdin.pause();
-		if (signal !== "SIGTERM") {
+		if (signal !== "SIGTERM" && signal !== "SIGINT") {
 			await flushRawStdout();
 		}
 		process.exit(exitCode);

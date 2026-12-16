@@ -10,8 +10,12 @@ import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import { sanitizeTerminalText } from "@earendil-works/pi-tui";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
 import { flushRawStdout, waitForRawStdoutBackpressure, writeRawStdout } from "../core/output-guard.ts";
+import { setSigintEndsWithExit } from "../fork/sandbox/runtime.ts";
 import { killTrackedDetachedChildren } from "../utils/shell.ts";
 import { toJsonEvent } from "./json-event.ts";
+
+// fork: as RPC mode's bound on settling a turn cut by a signal.
+const SHUTDOWN_TURN_MS = 1500;
 
 /**
  * Options for print mode.
@@ -37,21 +41,27 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 	let session = runtimeHost.session;
 	let unsubscribe: (() => void) | undefined;
 	let unsubscribeBackpressure: (() => void) | undefined;
-	let disposed = false;
+	let disposed: Promise<void> | undefined;
 	// fork: ctx.shutdown() from an extension (a sandbox that does not work) stops print mode.
 	let shutdownRequested = false;
 	const signalCleanupHandlers: Array<() => void> = [];
 
-	const disposeRuntime = async (): Promise<void> => {
-		if (disposed) return;
-		disposed = true;
-		unsubscribe?.();
-		unsubscribeBackpressure?.();
-		await runtimeHost.dispose();
+	// fork: one disposal, awaited by the signal handler and the normal end alike.
+	const disposeRuntime = (): Promise<void> => {
+		disposed ??= (async () => {
+			unsubscribe?.();
+			unsubscribeBackpressure?.();
+			await runtimeHost.dispose();
+		})();
+		return disposed;
 	};
 
 	const registerSignalHandlers = (): void => {
-		const signals: NodeJS.Signals[] = ["SIGTERM"];
+		// fork: SIGINT stops print mode as SIGTERM does, and every signal settles the cut
+		// turn (bounded) before disposing, so the session keeps the aborted command and reply.
+		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];
+		setSigintEndsWithExit();
+		let stopping = false;
 		if (process.platform !== "win32") {
 			signals.push("SIGHUP");
 		}
@@ -59,8 +69,18 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		for (const signal of signals) {
 			const handler = () => {
 				killTrackedDetachedChildren();
-				void disposeRuntime().finally(() => {
-					process.exit(signal === "SIGHUP" ? 129 : 143);
+				// A second signal while the turn settles ends at once, as in RPC mode.
+				if (stopping) process.exit(signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143);
+				stopping = true;
+				let timer: NodeJS.Timeout | undefined;
+				const settled = Promise.race([
+					session.abort(),
+					new Promise((resolve) => {
+						timer = setTimeout(resolve, SHUTDOWN_TURN_MS);
+					}),
+				]).finally(() => clearTimeout(timer));
+				void settled.then(disposeRuntime).finally(() => {
+					process.exit(signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143);
 				});
 			};
 			process.on(signal, handler);

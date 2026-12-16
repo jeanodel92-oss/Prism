@@ -1,0 +1,17 @@
+[
+	{"do": "log", "text": "maintainer's QA of 2026-12-13: a background task's end showed the model's report as Markdown, a command's $d/x read as math."},
+	{"do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000},
+	{"do": "type", "text": "call background {\"action\": \"run\", \"command\": \"sleep 2; d=/tmp/prism-drive; echo \\\"s=$d/design; cp $d/site $HOME/x\\\"\"}"},
+	{"do": "send"},
+	{"do": "wait", "selector": ".tool[data-status='awaiting'] .dialog button", "text": "Allow once", "timeout": 30000},
+	{"do": "sleep", "ms": 500, "why": "a question ignores clicks for 400 ms after it appears (arming)"},
+	{"do": "click", "selector": ".tool[data-status='awaiting'] .dialog button", "text": "Allow once"},
+	{"do": "wait", "selector": ".msg.custom.bg-ended .bg-ended-title", "text": "Background task bg1: finished (code 0)", "timeout": 30000},
+	{"do": "wait", "selector": ".msg.custom.bg-ended .bg-ended-log", "text": "Log:"},
+	{"do": "absent", "selector": ".msg.custom.bg-ended .katex", "why": "no math"},
+	{"do": "absent", "selector": ".msg.custom.bg-ended .bg-ended-title", "text": "Last output", "why": "the report stays folded"},
+	{"do": "click", "selector": ".msg.custom.bg-ended summary", "text": "What the model received"},
+	{"do": "wait", "selector": ".msg.custom.bg-ended pre", "text": "s=/tmp/prism-drive/design", "why": "the report as plain text"},
+	{"do": "shot", "name": "bg-ended"},
+	{"do": "quit"}
+]

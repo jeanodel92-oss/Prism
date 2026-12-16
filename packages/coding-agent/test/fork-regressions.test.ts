@@ -26,12 +26,13 @@ vi.mock("../src/config.ts", async (importOriginal) => ({
 
 import { buildInitialMessage } from "../src/cli/initial-message.ts";
 import { ENV_AGENT_DIR, getDocsPath, getExamplesPath, getReadmePath } from "../src/config.ts";
+import { parseSkillBlock } from "../src/core/agent-session.ts";
 import { executeBashWithOperations } from "../src/core/bash-executor.ts";
 import { exportFromFile } from "../src/core/export-html/index.ts";
 import { KEYBINDINGS, KeybindingsManager } from "../src/core/keybindings.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { DefaultResourceLoader } from "../src/core/resource-loader.ts";
-import type { SessionEntry } from "../src/core/session-manager.ts";
+import { buildSessionInfo, type SessionEntry } from "../src/core/session-manager.ts";
 import { FileSettingsStorage, SettingsManager } from "../src/core/settings-manager.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../src/core/slash-commands.ts";
 import { buildSystemPrompt } from "../src/core/system-prompt.ts";
@@ -60,6 +61,7 @@ import {
 } from "../src/fork/self-update.ts";
 import { formatSessionState } from "../src/fork/session-state.ts";
 import { cloneSharingStrings } from "../src/fork/share-strings-clone.ts";
+import { typedSkillCommand } from "../src/fork/skill-title.ts";
 import { main } from "../src/main.ts";
 import { ExtensionInputComponent } from "../src/modes/interactive/components/extension-input.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
@@ -995,6 +997,43 @@ describe("fork: a settings save waits for another session's lock", () => {
 			});
 		} finally {
 			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("fork: a session started by /skill:name", () => {
+	// The engine stores the skill's expanded text (agent-session.ts, _expandSkillCommand); the session lists
+	// (the window's side menu, /resume) show the command as typed.
+	it("is listed by the command typed, not the skill's text", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "prism-skill-title-"));
+		try {
+			const write = (name: string, content: string) => {
+				const file = join(dir, `${name}.jsonl`);
+				const ts = "2026-12-15T10:00:00.000Z";
+				writeFileSync(
+					file,
+					`${JSON.stringify({ type: "session", version: 3, id: name, cwd: dir, timestamp: ts })}\n${JSON.stringify({ type: "message", id: `${name}-m`, parentId: null, timestamp: ts, message: { role: "user", content, timestamp: 0 } })}\n`,
+				);
+				return file;
+			};
+			const block = `<skill name="gui-reader" location="/skills/gui-reader/SKILL.md">\nReferences are relative to /skills/gui-reader.\n\nRead the requested files.\n</skill>`;
+			const withArgs = await buildSessionInfo(write("args", `${block}\n\nmd please`));
+			const bare = await buildSessionInfo(write("bare", block));
+			const plain = await buildSessionInfo(write("plain", "<skill> is just a word here"));
+			expect(withArgs?.firstMessage).toBe("/skill:gui-reader md please");
+			expect(bare?.firstMessage).toBe("/skill:gui-reader");
+			expect(plain?.firstMessage).toBe("<skill> is just a word here");
+			// The full text stays searchable.
+			expect(withArgs?.allMessagesText).toContain("Read the requested files.");
+			// skill-title.ts matches the same blocks as agent-session.ts's parser (copied to avoid an import cycle).
+			for (const text of [`${block}\n\nmd please`, block, "<skill> is just a word here", `${block}\n\n  `]) {
+				const parsed = parseSkillBlock(text);
+				expect(typedSkillCommand(text)).toBe(
+					parsed ? `/skill:${parsed.name}${parsed.userMessage ? ` ${parsed.userMessage}` : ""}` : undefined,
+				);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });

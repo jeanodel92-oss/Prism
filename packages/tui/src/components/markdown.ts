@@ -244,6 +244,8 @@ export interface MarkdownTheme {
 }
 
 export interface MarkdownOptions {
+	/** Keep one frame of formatted blocks across setText calls while a reply streams. */
+	streaming?: boolean;
 	/** Preserve source list markers instead of normalizing them. */
 	preserveOrderedListMarkers?: boolean;
 	/** Preserve source backslash escapes instead of normalizing escaped punctuation. */
@@ -272,6 +274,7 @@ export class Markdown implements Component {
 	private cachedText?: string;
 	private cachedWidth?: number;
 	private cachedLines?: string[];
+	private streamedBlocks?: { key: string; nextType?: string; lines: string[] }[];
 	// Parsed tokens depend only on the source, so they survive theme and width invalidation. Held weakly: a token tree is
 	// about ten times the size of its source, and every message of a long transcript keeps a Markdown component. The
 	// tokens survive a burst of re-renders, such as a theme preview, and are collected afterwards.
@@ -295,10 +298,12 @@ export class Markdown implements Component {
 
 	setText(text: string): void {
 		this.text = text;
-		this.invalidate();
+		this.cachedText = undefined;
+		this.cachedLines = undefined;
 	}
 
 	invalidate(): void {
+		this.streamedBlocks = undefined;
 		this.cachedText = undefined;
 		this.cachedWidth = undefined;
 		this.cachedLines = undefined;
@@ -316,6 +321,7 @@ export class Markdown implements Component {
 
 		// Don't render anything if there's no actual text
 		if (!text || text.trim() === "") {
+			this.streamedBlocks = undefined;
 			const result: string[] = [];
 			// Update cache
 			this.cachedText = this.text;
@@ -336,29 +342,32 @@ export class Markdown implements Component {
 			this.cachedTokens = new WeakRef({ source: normalizedText, tokens });
 		}
 
-		// Convert tokens to styled terminal output
-		const renderedLines: string[] = [];
-
+		// Always lex the entire reply: a reference definition at the end can change a link at the start.
+		// Reuse only identical parsed blocks, including the following type which controls blank lines.
+		const previous = this.cachedWidth === width ? this.streamedBlocks : undefined;
+		const blocks: typeof this.streamedBlocks = this.options.streaming ? [] : undefined;
+		const wrappedLines: string[] = [];
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i];
-			const nextToken = tokens[i + 1];
-			const tokenLines = this.renderToken(token, contentWidth, nextToken?.type);
-			for (const tokenLine of tokenLines) {
-				renderedLines.push(tokenLine);
+			const nextType = tokens[i + 1]?.type;
+			const key = blocks ? JSON.stringify(token) : "";
+			const prior = previous?.[i];
+			if (prior && prior.key === key && prior.nextType === nextType) {
+				blocks?.push(prior);
+				for (const line of prior.lines) wrappedLines.push(line);
+				continue;
 			}
-		}
-
-		// Wrap lines (NO padding, NO background yet)
-		const wrappedLines: string[] = [];
-		for (const line of renderedLines) {
-			if (isImageLine(line)) {
-				wrappedLines.push(line);
-			} else {
-				for (const wrappedLine of wrapTextWithAnsi(line, contentWidth)) {
-					wrappedLines.push(wrappedLine);
+			const start = wrappedLines.length;
+			for (const line of this.renderToken(token, contentWidth, nextType)) {
+				if (isImageLine(line)) {
+					wrappedLines.push(line);
+				} else {
+					for (const wrapped of wrapTextWithAnsi(line, contentWidth)) wrappedLines.push(wrapped);
 				}
 			}
+			blocks?.push({ key, nextType, lines: wrappedLines.slice(start) });
 		}
+		this.streamedBlocks = blocks;
 
 		// Add margins and background to each wrapped line
 		const leftMargin = " ".repeat(this.paddingX);

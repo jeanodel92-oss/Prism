@@ -1,6 +1,6 @@
 // fork (audit PB-22): `prism auth login <provider>` and `prism auth logout <provider>`, sign-in and API key from the
 // shell without a session. Fake providers only, credentials in a throwaway agent dir: no network, no keyring.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Model, OAuthCredential, Provider } from "@earendil-works/pi-ai";
@@ -10,6 +10,7 @@ import { APP_NAME, ENV_AGENT_DIR } from "../src/config.ts";
 import { AuthStorage, FileAuthStorageBackend } from "../src/core/auth-storage.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { InMemoryCodingAgentModelsStore } from "../src/core/models-store.ts";
+import { SettingsManager } from "../src/core/settings-manager.ts";
 import { type AuthTerminal, runAuthLogin, runAuthLogout } from "../src/fork/auth-login-cli.ts";
 
 const VERIFY_URL = "https://auth.example.test/device";
@@ -206,6 +207,34 @@ describe("fork: prism auth login / logout (PB-22)", () => {
 		const again = new ScriptedTerminal();
 		expect(await runAuthLogout(["fake-cloud"], { modelRuntime: runtime, terminal: again })).toBe(0);
 		expect(again.out[0]).toMatch(/^No stored credentials for Fake Cloud\./);
+	});
+
+	// `prism auth logout` cleaned the stored key but left the provider's entries in the saved
+	// model list (/scoped-models), unlike /logout. It now shares /logout's pruning and writes settings.json before exiting.
+	it("logout removes the provider's entries from the saved model list, on disk, as /logout does", async () => {
+		await login(["fake-cloud", "--api-key=test-key-123"], new ScriptedTerminal());
+		const dir = join(authPath, "..", "agent");
+		mkdirSync(dir);
+		const settingsPath = join(dir, "settings.json");
+		writeFileSync(
+			settingsPath,
+			JSON.stringify({
+				enabledModels: ["fake-cloud/fake-model", "fake-cloud/*", "fake-browser/fake-model", "other/x"],
+			}),
+		);
+		const settingsManager = SettingsManager.create(join(authPath, ".."), dir, { projectTrusted: false });
+
+		const terminal = new ScriptedTerminal();
+		expect(await runAuthLogout(["fake-cloud"], { modelRuntime: runtime, terminal, settingsManager })).toBe(0);
+
+		expect(terminal.err).toEqual([]);
+		expect(terminal.out).toEqual([
+			"Removed stored API key for Fake Cloud. Environment variables and models.json config are unchanged. Removed from your model list: fake-cloud/fake-model, fake-cloud/*.",
+		]);
+		expect(JSON.parse(readFileSync(settingsPath, "utf-8")).enabledModels).toEqual([
+			"fake-browser/fake-model",
+			"other/x",
+		]);
 	});
 
 	it("rejects an unknown provider at login and logout, listing what exists", async () => {

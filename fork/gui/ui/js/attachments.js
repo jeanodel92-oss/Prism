@@ -57,11 +57,25 @@ export function splitFiles(text) {
 	return { text: head.length ? rest.trimStart() : rest, files: [...head, ...tail].map((block) => block.name) };
 }
 
-function chip(label, { image, onRemove, title } = {}) {
+/**
+ * an image element for an image part. A conversation's messages come without their images' bytes
+ * (`messages_view`): such a part keeps its room from its size and is filled by `load`, asked only when its entry is drawn.
+ */
+export function imageElement(className, image, load) {
+	const img = h("img", { class: className, alt: "" });
+	if (image.data) img.src = `data:${image.mimeType};base64,${image.data}`;
+	else {
+		if (image.width > 0 && image.height > 0) Object.assign(img, { width: image.width, height: image.height });
+		if (image.ref && load) load(image.ref).then((src) => src && (img.src = src));
+	}
+	return img;
+}
+
+function chip(label, { image, onRemove, title, load } = {}) {
 	return h(
 		"span",
 		{ class: "attachment", title: title ?? label },
-		image && h("img", { class: "attachment-thumb", alt: "", src: `data:${image.mimeType};base64,${image.data}` }),
+		image && imageElement("attachment-thumb", image, load),
 		!image && h("span", { class: "attachment-icon", "aria-hidden": "true", text: "≡" }),
 		h("span", { class: "attachment-name", text: label }),
 		onRemove &&
@@ -87,10 +101,10 @@ export function draftChips(attachments, remove) {
 	);
 }
 
-/** The chips under a sent message: its images and the names of the files it carried. */
-export function sentChips(images, files) {
+/** The chips under a sent message: its images (filled by `load` when they came without bytes) and the files it carried. */
+export function sentChips(images, files, load) {
 	return [
-		...images.map((image) => chip(t("attachImage"), { image })),
+		...images.map((image) => chip(t("attachImage"), { image, load })),
 		...files.map((path) => chip(path.split("/").pop() || path, { title: path })),
 	];
 }

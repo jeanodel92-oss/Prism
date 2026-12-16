@@ -2,6 +2,7 @@
 	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
 	{ "do": "pref", "id": "pref-theme", "value": "dark" },
 	{ "do": "pref", "id": "pref-animations", "value": "on" },
+	{ "do": "scene-front", "why": "the scene runs only while the window is in front, which the hidden test window never is" },
 	{ "do": "sleep", "ms": 1000 },
 	{ "do": "scene-pixels", "phase": 1 },
 	{ "do": "style", "selector": "#scene", "property": "filter", "value": "blur(0px)", "why": "the vector eclipse is sharp at the welcome, as the prism" },

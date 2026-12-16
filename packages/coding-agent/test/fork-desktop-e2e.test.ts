@@ -43,6 +43,7 @@ const chromium = which("chromium-browser") ?? which("chromium");
 const buildScript = fileURLToPath(new URL("../../../fork/desktop-helper/build.sh", import.meta.url));
 
 let helper: string | undefined;
+let helperDir: string | undefined;
 let server: Server;
 let base: string;
 const events: string[] = [];
@@ -83,6 +84,7 @@ report("loaded");
 beforeAll(async () => {
 	if (labwc && which("gcc") && which("wayland-scanner")) {
 		const out = mkdtempSync(join(tmpdir(), "prism-desktop-helper-"));
+		helperDir = out;
 		try {
 			execFileSync(buildScript, [out], { stdio: "pipe" });
 			helper = join(out, "prism-desktop-helper");
@@ -106,6 +108,8 @@ beforeAll(async () => {
 
 afterAll(() => {
 	server?.close();
+	// The helper built for these tests, which each run left behind.
+	if (helperDir) rmSync(helperDir, { recursive: true, force: true });
 });
 
 async function until(check: () => boolean, timeout = 20000): Promise<void> {

@@ -2,7 +2,7 @@
 // the engine sends (get_messages on open, then events). The window keeps no session state of its own:
 // reopening a session rebuilds it from the engine.
 
-import { promptWith, sentChips, splitFiles } from "./attachments.js";
+import { imageElement, promptWith, sentChips, splitFiles } from "./attachments.js";
 import { builtin, screen } from "./builtins.js";
 import { ListBox, Panel } from "./components.js";
 import { closestCommand } from "./completion.js";
@@ -17,8 +17,7 @@ import { TranscriptList } from "./transcript-list.js";
 import { TerminalView } from "./view.js";
 
 const OUTPUT_PREVIEW_LINES = 12;
-// a reply being written is drawn about 25 times a second, not at every frame:
-// each drawing renders the whole reply's Markdown again (75 to 135 % of a core at ~125 tokens/s, measured).
+// a reply being written is drawn about 25 times a second.
 const STREAM_FRAME_MS = 40;
 // Engine commands the window does not offer: /llama stays in the terminal. Typed, it
 // is refused as a terminal command. The engine leaves them out of the completion (WINDOW_HIDDEN_COMMANDS).
@@ -46,12 +45,34 @@ const TRANSCRIPT_EVENTS = new Set([
 /** What names a message in the engine's reading of the session and in its events alike. */
 const messageKey = (message) => (message?.timestamp === undefined ? undefined : `${message.role}:${message.timestamp}`);
 
+// how many images of the transcript stay loaded after their entry is no longer drawn.
+const IMAGES_KEPT = 12;
+
 export class SessionView {
 	constructor(app, sessionPath, savedTitle, cwd) {
 		this.app = app;
 		this.cwd = cwd;
 		this.initialPath = sessionPath;
 		this.savedTitle = savedTitle; // a saved conversation's name, until its engine has loaded it
+		// the images of the shown messages, asked one at a time as their entries are drawn (attachments.js
+		// imageElement); the last few stay, for an entry drawn again when scrolling back.
+		this.imageCache = new Map();
+		this.loadImage = (ref) => {
+			const key = JSON.stringify(ref);
+			const kept = this.imageCache.get(key);
+			if (kept) {
+				this.imageCache.delete(key);
+				this.imageCache.set(key, kept);
+				return kept;
+			}
+			const asked = this.engine
+				.request({ type: "message_image", ref })
+				.then((image) => (image.data ? `data:${image.mimeType};base64,${image.data}` : undefined))
+				.catch(() => undefined);
+			this.imageCache.set(key, asked);
+			if (this.imageCache.size > IMAGES_KEPT) this.imageCache.delete(this.imageCache.keys().next().value);
+			return asked;
+		};
 		this.state = undefined;
 		this.models = [];
 		this.levels = [];
@@ -167,7 +188,7 @@ export class SessionView {
 		// The language first: the turn summaries, the keys' descriptions and the commands' come worded in it.
 		const language = await this.app.engineLanguage(this);
 		const [{ messages }, turns, resources] = await Promise.all([
-			this.engine.request({ type: "get_messages" }),
+			this.engine.request({ type: "messages_view" }),
 			this.#turns(),
 			this.#fetchResources(),
 		]);
@@ -445,7 +466,7 @@ export class SessionView {
 	// After the engine moved to another session file (fork, clone): its state and messages again.
 	async reload() {
 		await this.refreshState();
-		const [{ messages }, turns] = await Promise.all([this.engine.request({ type: "get_messages" }), this.#turns()]);
+		const [{ messages }, turns] = await Promise.all([this.engine.request({ type: "messages_view" }), this.#turns()]);
 		this.#show(messages, turns);
 		this.refreshStats();
 		this.app.sessionChanged(this);
@@ -1005,8 +1026,8 @@ export class SessionView {
 	#userSeen(message) {
 		this.closeQuestion();
 		const { text, files } = splitFiles(textOf(message.content));
-		this.remember(text);
-		this.firstMessage ??= (text || files[0]?.split("/").pop() || t("attachImage")).split("\n")[0].slice(0, 80);
+		this.remember(typedCommand(text));
+		this.firstMessage ??= (typedCommand(text) || files[0]?.split("/").pop() || t("attachImage")).split("\n")[0].slice(0, 80);
 	}
 
 	#userEl(message) {
@@ -1015,7 +1036,7 @@ export class SessionView {
 		const images = Array.isArray(message.content)
 			? message.content.filter((part) => part?.type === "image" && /^image\/(png|jpeg|gif|webp)$/.test(part.mimeType ?? ""))
 			: [];
-		const chips = sentChips(images, files);
+		const chips = sentChips(images, files, this.loadImage);
 		return h(
 			"section",
 			{ class: "msg user" },
@@ -1033,6 +1054,20 @@ export class SessionView {
 	}
 
 	#customEl(message) {
+		// fork: a background task's end, as the terminal shows it: one line and its log, the report
+		// the model received folded, as plain text (read as Markdown, a command's "$d/x" became math).
+		const ended = message.customType === "background-task-ended" ? message.details : undefined;
+		if (ended?.id) {
+			const key = { done: "bgEndedDone", failed: "bgEndedFailed", stopped: "bgEndedStopped", timed_out: "bgEndedTimedOut" }[ended.status];
+			const status = key ? t(key, ended.exitCode ?? "?") : String(ended.status ?? "");
+			return h(
+				"section",
+				{ class: "msg custom bg-ended" },
+				h("div", { class: "bg-ended-title", text: t("bgEnded", ended.id, status) }),
+				ended.logPath ? h("div", { class: "bg-ended-log muted", text: t("bgEndedLog", ended.logPath) }) : undefined,
+				h("details", { class: "agent-steps" }, h("summary", { text: t("bgEndedReport") }), h("pre", { text: textOf(message.content) })),
+			);
+		}
 		// an agent's answer message opens on its task and steps, folded under their count.
 		const steps = message.customType === "agent-answer" && Array.isArray(message.details?.steps) && message.details.steps.length
 			? h("details", { class: "agent-steps" }, h("summary", { text: agentStepCount(message.details.steps) || t("agentTask") }), h("pre", { text: agentStepLines(message.details).join("\n") }))
@@ -1188,6 +1223,8 @@ export class SessionView {
 				this.app.sessionChanged(this);
 				break;
 			case "set_editor_text":
+				// While a message of this view is being sent, a text the engine puts back stays (app.js, submit).
+				this.editorTextSetAt = performance.now();
 				this.app.setComposerText(request.text, this);
 				break;
 		}
@@ -1267,6 +1304,17 @@ export class SessionView {
 			this.interactions.open(entry);
 		});
 	}
+}
+
+// A message sent as /skill:name reaches the engine's session expanded into the skill's text (agent-session.ts,
+// _expandSkillCommand); the conversation's title is the command as typed, not that text.
+const SKILL_BLOCK = /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]+))?$/;
+
+function typedCommand(text) {
+	const match = text.match(SKILL_BLOCK);
+	if (!match) return text;
+	const args = match[2]?.trim();
+	return args ? `/skill:${match[1]} ${args}` : `/skill:${match[1]}`;
 }
 
 function textOf(content) {
@@ -1380,16 +1428,20 @@ class TextBlock {
 		this.schedule();
 	}
 
-	/** Drawn again: the Mermaid setting changed. */
+	/** Drawn again: the Mermaid setting or appearance changed. */
 	redraw() {
+		this.stream = undefined;
 		this.schedule();
 	}
 
 	#render() {
 		const started = performance.now();
-		// Replaced in one step: a layout on an empty block would pull the transcript's scroll back.
+		// Only the live reply needs a block cache. A final render also draws final-only diagrams.
+		if (this.final) this.stream = undefined;
+		else this.stream ??= {};
 		const diagrams = { mermaid: this.session.display?.mermaidRendering, final: this.final };
-		this.el.replaceChildren(renderMarkdown(this.text, { ...this.session.app.markdownOptions, ...diagrams }));
+		const root = renderMarkdown(this.text, { ...this.session.app.markdownOptions, ...diagrams }, this.stream);
+		if (root !== this.el.firstChild) this.el.replaceChildren(root);
 		this.session.app.recordRender?.(performance.now() - started, this.text.length);
 	}
 }
@@ -1704,7 +1756,7 @@ class ToolView {
 		for (const image of this.images) {
 			// Images from tools are local data; a data: URL loads nothing from the network.
 			if (/^image\/(png|jpeg|gif|webp)$/.test(image.mimeType ?? ""))
-				this.outputEl.append(h("img", { class: "tool-image", alt: "", src: `data:${image.mimeType};base64,${image.data}` }));
+				this.outputEl.append(imageElement("tool-image", image, this.session.loadImage));
 		}
 	}
 }
@@ -1830,6 +1882,9 @@ export class ToolQuestion {
 		clearInterval(this.timer);
 		const hadFocus = this.el.contains(document.activeElement);
 		this.el.remove();
+		// The transcript got shorter, not the reader's scroll: the view clamped to the new end
+		// was seen as a scroll up when the reply grew the transcript before that scroll's event, and stopped following.
+		if (this.session === this.session.app.active) this.session.app.transcriptMoved(0, true);
 		this.onClose?.(outcome);
 		if (hadFocus || document.activeElement === document.body) this.session.app.focusAfterInteraction(this.session);
 		this.session.app.render();

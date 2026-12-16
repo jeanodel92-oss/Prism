@@ -56,13 +56,32 @@ export function projectLabels(cwds, home) {
 
 /**
  * The folders in the order the user dragged them to
- * . A folder that is not in it (new since, or never moved) comes first, by activity.
+ * . A folder that is not in it (new since, or never moved) comes first, by activity. The pinned folders
+ * come before all the others, in the same order.
  */
-export function orderGroups(groups, order) {
+export function orderGroups(groups, order, pinnedFolders = new Set()) {
 	const rank = new Map(order.map((cwd, index) => [cwd, index]));
-	const fresh = groups.filter((group) => !rank.has(group.cwd));
-	const placed = groups.filter((group) => rank.has(group.cwd)).sort((a, b) => rank.get(a.cwd) - rank.get(b.cwd));
-	return [...fresh, ...placed];
+	const sorted = (list) => [
+		...list.filter((group) => !rank.has(group.cwd)),
+		...list.filter((group) => rank.has(group.cwd)).sort((a, b) => rank.get(a.cwd) - rank.get(b.cwd)),
+	];
+	return [
+		...sorted(groups.filter((group) => pinnedFolders.has(group.cwd))),
+		...sorted(groups.filter((group) => !pinnedFolders.has(group.cwd))),
+	];
+}
+
+/**
+ * The order kept once a conversation of `cwd` is on screen: the folder comes first of those not
+ * pinned; a pinned one never moves on its own. `shown`: the folders on screen in their order. Undefined when nothing
+ * changes: the folder is already first, or not drawn yet (a new folder comes first anyway, by its activity). Keeping an
+ * order then would put it after every folder not in that order (orderGroups).
+ */
+export function bringForward(order, shown, cwd, pinnedFolders) {
+	if (!cwd || pinnedFolders.has(cwd) || !shown.includes(cwd)) return undefined;
+	const first = shown.find((other) => !pinnedFolders.has(other));
+	if (first === cwd) return undefined;
+	return moveFolder(order, shown, cwd, first);
 }
 
 /**

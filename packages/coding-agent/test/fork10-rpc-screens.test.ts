@@ -79,7 +79,7 @@ describe("fork.10: the window's screens", () => {
 		return {
 			calls,
 			unitDir: () => join(agentDir, "units"),
-			systemctl: (args) => {
+			systemctl: async (args) => {
 				calls.push(args);
 				return { ok: true, output: args[0] === "is-enabled" ? "enabled" : "" };
 			},
@@ -572,17 +572,25 @@ describe("fork.10: the window's screens", () => {
 		});
 
 		// the side menu's marks, shared by the window and the phone.
-		it("keeps the side menu's order, pinned and archived sessions, and lists them", async () => {
+		it("keeps the side menu's order, pinned and archived sessions, pinned folders, and lists them", async () => {
 			const { call } = await engine();
 			expect((await call<{ marks: object }>({ type: "sessions_marks" })).marks).toEqual({
 				order: [],
 				pinned: [],
 				archived: [],
+				pinnedFolders: [],
 			});
 			await call({ type: "sessions_marks", pinned: ["/a.jsonl", "/a.jsonl"], order: ["/p/b", "/p/a"] });
 			await call({ type: "sessions_marks", archived: ["/b.jsonl"] });
+			// fork: pinned folders, which never move on their own.
+			await call({ type: "sessions_marks", pinnedFolders: ["/p/a"] });
 			const { marks } = await call<{ marks: object }>({ type: "sessions_list", all: true });
-			expect(marks).toEqual({ order: ["/p/b", "/p/a"], pinned: ["/a.jsonl"], archived: ["/b.jsonl"] });
+			expect(marks).toEqual({
+				order: ["/p/b", "/p/a"],
+				pinned: ["/a.jsonl"],
+				archived: ["/b.jsonl"],
+				pinnedFolders: ["/p/a"],
+			});
 			await expect(call({ type: "sessions_marks", pinned: [1] })).rejects.toThrow();
 		});
 

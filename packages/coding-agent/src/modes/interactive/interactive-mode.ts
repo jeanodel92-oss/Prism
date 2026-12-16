@@ -494,6 +494,8 @@ export class InteractiveMode {
 	private extensionWindowsOpened = 0;
 	// fork: times /settings opened, to tell a command that opened it on another row.
 	private settingsOpened = 0;
+	/** fork: the binding of the current session's extensions, which `/settings` waits for. */
+	private extensionsBinding: Promise<void> | undefined;
 	private activeStatusIndicator: StatusIndicator | undefined = undefined;
 	private activeWorkingIndicatorEmbedded = false;
 	private readonly idleStatus = new IdleStatus();
@@ -2077,7 +2079,9 @@ export class InteractiveMode {
 			this.subscribeToAgent();
 		}
 
-		await this.bindCurrentSessionExtensions();
+		// fork: /settings waits for this, see showSettingsSelector.
+		this.extensionsBinding = this.bindCurrentSessionExtensions();
+		await this.extensionsBinding;
 
 		if (this.session !== session) {
 			return;
@@ -2616,7 +2620,11 @@ export class InteractiveMode {
 			setTitle: (title) => this.ui.terminal.setTitle(title),
 			custom: (factory, options) => this.showExtensionCustom(factory, options),
 			pasteToEditor: (text) => this.editor.handleInput(`\x1b[200~${text}\x1b[201~`),
-			setEditorText: (text) => this.editor.setText(text),
+			// fork: redrawn at once; a draft an input handler put back stayed unseen.
+			setEditorText: (text) => {
+				this.editor.setText(text);
+				this.ui.requestRender();
+			},
 			getEditorText: () => this.editor.getExpandedText?.() ?? this.editor.getText(),
 			editor: (title, prefill, opts) => this.showExtensionEditor(title, prefill, opts),
 			addAutocompleteProvider: (factory) => {
@@ -5179,6 +5187,9 @@ export class InteractiveMode {
 	}
 
 	private async showSettingsSelector(startDomain?: string, startItem?: string, openStartItem = false): Promise<void> {
+		// fork: the terminal is drawn before the extensions are bound (renderBeforeBind), and
+		// items that depend on their commands (Tools) were missing from a menu opened in that time, for good.
+		await this.extensionsBinding?.catch(() => {});
 		this.settingsOpened++;
 		let closeSettings: (() => void) | undefined;
 		let selector: SettingsSelectorComponent | undefined;

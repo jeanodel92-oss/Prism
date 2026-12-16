@@ -44,7 +44,7 @@ vi.mock("../src/modes/rpc/jsonl.js", () => ({
 type NodeListener = Parameters<typeof process.on>[1];
 
 function takeListenerSnapshot(): { stdinEnd: NodeListener[]; signals: Map<NodeJS.Signals, NodeListener[]> } {
-	const signals: NodeJS.Signals[] = ["SIGTERM", "SIGHUP"];
+	const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
 	return {
 		stdinEnd: process.stdin.listeners("end") as NodeListener[],
 		signals: new Map(signals.map((signal) => [signal, process.listeners(signal) as NodeListener[]])),

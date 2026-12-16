@@ -16,7 +16,7 @@ import { type AppKeybinding, KeybindingsManager } from "../core/keybindings.ts";
 import { COMMAND_KEYS } from "./command-keys.ts";
 import { t } from "./i18n/index.ts";
 import { planBridge } from "./prism/index.ts";
-import { GOAL_DONE_STATUSES, PLAN_ON_STATUSES } from "./prism/modes.ts";
+import { GOAL_DONE_STATUSES, GOAL_PAUSED_PREFIXES, PLAN_ON_STATUSES } from "./prism/modes.ts";
 
 // The transcript keys of the terminal's alternate screen that a client's transcript has too: search and the
 // jumps between prompts, and the editor's undo and redo, which the client's composer runs too
@@ -81,6 +81,8 @@ export function handleKeysCommand(
 			planOn: PLAN_ON_STATUSES,
 			// fork: the goal statuses that mean the goal is finished (the switch is off), in both languages.
 			goalDone: GOAL_DONE_STATUSES,
+			// fork: how the status of a paused goal starts (the switch is off), in both languages.
+			goalPaused: GOAL_PAUSED_PREFIXES,
 			shortcuts: [...shortcuts].map(([key, shortcut]) => ({
 				key,
 				description: shortcut.description ? t(shortcut.description) : shortcut.extensionPath,

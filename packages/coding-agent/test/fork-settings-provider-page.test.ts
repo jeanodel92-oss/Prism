@@ -91,8 +91,8 @@ describe("fork: each provider's page in /settings › Models", () => {
 	it("lists the providers with something to do first, then the models; a model's page keeps its own actions", () => {
 		const items = modelPagesSection(deps).items(context);
 		expect(items.map((row) => [row.id, row.currentValue])).toEqual([
-			["provider:localai", "server · 2 model(s)"],
-			["provider:anthropic", "signed in · 1 model(s)"],
+			["provider:localai", "server · 2 models"],
+			["provider:anthropic", "signed in · 1 model"],
 			["model:localai/hy4-flash", ""],
 			["model:localai/coder", ""],
 			["model:anthropic/claude-opus-5", ""],
@@ -108,7 +108,38 @@ describe("fork: each provider's page in /settings › Models", () => {
 				.items(context)
 				.slice(0, 2)
 				.map((row) => row.currentValue),
-		).toEqual(["serveur · 2 modèle(s)", "connecté · 1 modèle(s)"]);
+		).toEqual(["serveur · 2 modèles", "connecté · 1 modèle"]);
+	});
+
+	// "1 modèle(s)". One key per number, in English and French.
+	it("words a server's model count in the singular or the plural", () => {
+		deps.serverModels = () => ["hy4-flash"];
+		const page = (language: "en" | "fr") => {
+			setLanguage(language);
+			const row = item("provider:localai");
+			const text = stripAnsi(
+				row.submenu!("", () => {})
+					.render(400)
+					.join(" "),
+			).replace(/\s+/g, " ");
+			return { value: row.currentValue, text };
+		};
+		const en = page("en");
+		expect(en.value).toBe("server · 1 model");
+		expect(en.text).toContain("Remove the server localai and its model");
+		expect(en.text).toContain("Prism lists the one model it read from it.");
+		const fr = page("fr");
+		expect(fr.value).toBe("serveur · 1 modèle");
+		expect(fr.text).toContain("Retirer le serveur localai et son modèle");
+		expect(fr.text).toContain("Prism liste le seul modèle qu’il y a lu.");
+		expect(fr.text).not.toContain("(s)");
+
+		deps.serverModels = () => ["hy4-flash", "coder"];
+		const plural = page("fr");
+		expect(plural.value).toBe("serveur · 2 modèles");
+		expect(plural.text).toContain("Retirer le serveur localai et ses 2 modèles");
+		expect(plural.text).toContain("Prism liste les 2 modèles qu’il y a lus.");
+		expect(plural.text).not.toContain("(s)");
 	});
 
 	it("in the terminal: a server's page updates its list and asks which model replaces a removed one", async () => {
@@ -125,7 +156,7 @@ describe("fork: each provider's page in /settings › Models", () => {
 		});
 		const screen = () => stripAnsi(page.render(64).join(" ")).replace(/\s+/g, " ");
 		expect(screen()).toContain("→ Update the model list of the server localai");
-		expect(screen()).toContain("Remove the server localai and its 2 model(s)");
+		expect(screen()).toContain("Remove the server localai and its 2 models");
 		for (const line of page.render(40)) expect(visibleWidth(line)).toBeLessThanOrEqual(40);
 		page.handleInput!(ENTER);
 		await vi.waitFor(() =>
@@ -204,7 +235,7 @@ describe("fork: each provider's page in /settings › Models", () => {
 		);
 		expect(page.items.map((row) => [row.id, row.label])).toEqual([
 			["sync-server", "Update the model list of the server localai"],
-			["remove-server", "Remove the server localai and its 2 model(s)"],
+			["remove-server", "Remove the server localai and its 2 models"],
 		]);
 		await page.onChange("sync-server", "update");
 		await vi.waitFor(() => expect(page.description).toContain("Removed: qwen-old."));

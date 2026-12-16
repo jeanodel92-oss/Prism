@@ -1,7 +1,7 @@
 // the side menu's conversations grouped by project folder.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { folderRows, groupSessions, isUnfolded, moveFolder, orderGroups, projectLabels } from "../ui/js/session-groups.js";
+import { bringForward, folderRows, groupSessions, isUnfolded, moveFolder, orderGroups, projectLabels } from "../ui/js/session-groups.js";
 
 test("folders by most recent activity, open conversations first in theirs", () => {
 	const open = [
@@ -74,4 +74,24 @@ test("unfolded: the user's choice, otherwise with an open conversation or on scr
 	assert.equal(isUnfolded({ ...group, open: [{}] }, {}, "/p/b"), true);
 	assert.equal(isUnfolded({ ...group, open: [{}] }, { "/p/a": false }, "/p/a"), false);
 	assert.equal(isUnfolded(group, { "/p/a": true }, "/p/b"), true);
+});
+
+// fork: pinned folders first and never moved; the folder on screen comes first of the others.
+test("pinned folders come first, in their order; the others follow as before", () => {
+	const groups = ["/new", "/a", "/b", "/c"].map((cwd) => ({ cwd }));
+	assert.deepEqual(orderGroups(groups, ["/c", "/a", "/b"], new Set(["/b"])).map((g) => g.cwd), ["/b", "/new", "/c", "/a"]);
+	assert.deepEqual(orderGroups(groups, [], new Set(["/c", "/a"])).map((g) => g.cwd), ["/a", "/c", "/new", "/b"]);
+});
+
+test("the folder on screen comes first of those not pinned; a pinned one stays", () => {
+	const none = new Set();
+	assert.deepEqual(bringForward([], ["/a", "/b", "/c"], "/c", none), ["/c", "/a", "/b"]);
+	assert.deepEqual(bringForward(["/a", "/b", "/c"], ["/a", "/b", "/c"], "/c", new Set(["/a"])), ["/a", "/c", "/b"]);
+	assert.equal(bringForward(["/a", "/b"], ["/a", "/b"], "/a", none), undefined, "already first");
+	assert.equal(bringForward([], ["/a", "/b"], "/a", none), undefined, "first by activity: no order kept");
+	assert.equal(bringForward(["/a", "/b"], ["/a", "/b"], "/b", new Set(["/b"])), undefined, "pinned: never moved");
+	assert.equal(bringForward([], [], "/new", none), undefined, "not drawn yet: an order of it alone would put it last");
+	const groups = ["/new", "/a", "/b"].map((cwd) => ({ cwd }));
+	const order = bringForward([], ["/new", "/a", "/b"], "/b", none);
+	assert.deepEqual(orderGroups(groups, order).map((g) => g.cwd), ["/b", "/new", "/a"], "first once kept");
 });

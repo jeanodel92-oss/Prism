@@ -105,7 +105,8 @@ export function desktopView(): DesktopView | undefined {
 const LAUNCH_WAIT_MS = 1500;
 /** Pauses of a drag (see the drag action). */
 const DRAG_STEP_MS = 30;
-const DRAG_SETTLE_MS = 100;
+const DRAG_HOVER_MS = 600;
+const DRAG_HOVER_STEP_MS = 50;
 const LAUNCH_OUTPUT_CHARS = 4000;
 /** What a program still running after LAUNCH_WAIT_MS shows of its startup messages. */
 const RUNNING_OUTPUT_LINES = 6;
@@ -335,9 +336,15 @@ export async function pointerAndKeys(
 					await current.move(at[0] + ((end.x - at[0]) * n) / steps, at[1] + ((end.y - at[1]) * n) / steps, signal);
 					await sleep(DRAG_STEP_MS, signal);
 				}
-				await sleep(DRAG_SETTLE_MS, signal);
-				await current.move(Math.max(0, end.x - 1), end.y, signal);
-				await sleep(DRAG_STEP_MS, signal);
+				// A browser under load handles input late: measured 2026-12-15, its drag began after the steps above, or
+				// even after the release (its mousedown seen 460 ms after the press). The drop target learns of the drag
+				// only from a motion after it began, and its answer must reach the compositor before the release: the
+				// pointer keeps moving over the target, 1 px back and forth, then rests on it.
+				for (let elapsed = 0; elapsed < DRAG_HOVER_MS; elapsed += DRAG_HOVER_STEP_MS) {
+					const x = elapsed % (2 * DRAG_HOVER_STEP_MS) === 0 ? Math.max(0, end.x - 1) : end.x;
+					await current.move(x, end.y, signal);
+					await sleep(DRAG_HOVER_STEP_MS, signal);
+				}
 				await current.move(end.x, end.y, signal);
 				await sleep(DRAG_STEP_MS, signal);
 			} finally {

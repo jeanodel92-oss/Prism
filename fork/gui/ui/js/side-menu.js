@@ -66,6 +66,8 @@ export class SideMenu {
 		this.loaded = { view: undefined, stats: undefined, name: undefined };
 		// The sub-agents of the conversation on screen: read after each turn and each change of their status.
 		this.agents = { view: undefined, key: undefined, runs: [] };
+		// An open agent's transcript follows the runs read for its conversation (agent-transcript-screen.js).
+		this.agentListeners = new Set();
 		this.#mark();
 	}
 
@@ -340,6 +342,7 @@ export class SideMenu {
 		}
 		if (this.agents.view !== view) return;
 		this.agents.runs = runs;
+		for (const listener of this.agentListeners) listener(view, runs);
 		this.#showIcons(this.app.active);
 		if (this.current === "agents") this.#drawAgents();
 	}
@@ -378,7 +381,12 @@ export class SideMenu {
 		// on a phone or a narrow window the panel covers the transcript it opens, so it folds, as a session's does.
 		if (narrow()) this.fold(false);
 		try {
-			const open = () => agentTranscriptScreen(view, run);
+			const follow = (listener) => {
+				const entry = (runsView, runs) => runsView === view && listener(runs);
+				this.agentListeners.add(entry);
+				return () => this.agentListeners.delete(entry);
+			};
+			const open = () => agentTranscriptScreen(view, run, follow);
 			// Another run's transcript is open: closed first, as a click on a scheduled task does.
 			if (view.interactions.command?.name === "agent-transcript") await view.interactions.run("agent-transcript", open, { toggle: true });
 			await view.interactions.run("agent-transcript", open);

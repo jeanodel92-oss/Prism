@@ -1113,6 +1113,11 @@ figure.code figcaption button:focus-visible {
 	box-shadow: inset 2px 0 0 var(--ink);
 }
 
+/* An OK (button.primary) on no fill reads as the other options, not in the background's colour. */
+.dialog .option.primary {
+	color: inherit;
+}
+
 .dialog .option.first {
 	border-color: transparent;
 	box-shadow: inset 2px 0 0 var(--ink-2);

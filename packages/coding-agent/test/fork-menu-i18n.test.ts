@@ -22,7 +22,7 @@ import {
 } from "../src/fork/menu-i18n.ts";
 import { dialogFrameHook } from "../src/fork/prism/dialogs.ts";
 import { createState } from "../src/fork/prism/lib/state.ts";
-import { GOAL_DONE_STATUSES, goalOn } from "../src/fork/prism/modes.ts";
+import { GOAL_DONE_STATUSES, GOAL_PAUSED_PREFIXES, goalOn } from "../src/fork/prism/modes.ts";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 import { loadVendored } from "./fork-vendored-module.ts";
@@ -505,6 +505,57 @@ describe("fork: Goal and Plan menus in the harness's language", () => {
 		);
 	});
 
+	// "Goal paused after interruption (Operation aborted). Lancer /goal resume to continue."
+	// The notice had no entry, so it went sentence by sentence and only "Run {0}" matched its last one.
+	it("words the Goal's stop notices as whole French sentences, with or without the error detail", () => {
+		setLanguage("fr");
+		expect(t("Goal paused after interruption (Operation aborted). Run /goal resume to continue.")).toBe(
+			"Objectif en pause après une interruption (Opération interrompue). Lancez /goal resume pour continuer.",
+		);
+		const dist = join(__dirname, "../vendor/forks/pi-goal/dist");
+		const code = ["index.ts", "chunks/chunk-7FMBWODN.ts"]
+			.map((file) => readFileSync(join(dist, file), "utf8"))
+			.join("\n");
+		const notices = [...code.matchAll(/`(Goal [^`]*\$\{details\}[^`]*)`/g)].map((match) => match[1]!);
+		expect(notices.length).toBe(5);
+		const mixed = /\b(Goal|Run|run|resume to|to retry|to continue|when usage|Operation aborted)\b/;
+		for (const notice of notices) {
+			for (const details of ["", " (Operation aborted)", " (some provider error)"]) {
+				const shown = t(notice.replace(/\$\{details\}/, details));
+				expect(shown, notice).not.toMatch(mixed);
+				expect(shown, notice).toContain("/goal resume");
+			}
+		}
+		expect(
+			t("Goal tools are unavailable, so the active goal was paused. Restore the tools and run /goal resume."),
+		).toBe(
+			"Les outils de l'objectif ne sont pas disponibles : l'objectif actif a été mis en pause. Rétablissez les outils puis lancez /goal resume.",
+		);
+	});
+
+	// À corriger list, 2026-12-15: the old ordered goal queue's warnings stayed in English in a French interface.
+	it("words the removed goal queue's notices in French, line by line as the notification shows them", () => {
+		setLanguage("fr");
+		const code = readFileSync(join(__dirname, "../vendor/forks/pi-goal/dist/index.ts"), "utf8");
+		const notices = [...code.matchAll(/"(Ordered goal queue has been removed\.[^"]*)"/g)].map((match) => match[1]!);
+		expect(new Set(notices).size).toBe(4);
+		const legacy = [1, 3].map((count) =>
+			[
+				"Ordered goal queue has been removed.",
+				`Legacy queue state with ${count} retained ${count === 1 ? "goal" : "goals"} will not run automatically.`,
+				"Use /goal edit to reprioritize an active objective, start /goal <objectives>, or use /goal clear to discard the old queue state.",
+				'Example objective: "task b is complete; do task a next, then task c and task d."',
+			].join("\n"),
+		);
+		expect(code).toContain(["Legacy queue state with $", "{legacy.retainedGoals} retained"].join(""));
+		const english = /\b(Ordered|queue|Use|Start|Legacy|retained|Example|objective|discard)\b/;
+		for (const notice of [...notices, ...legacy]) {
+			const shown = translateUi(notice);
+			expect(shown, notice).not.toMatch(english);
+		}
+		expect(translateUi(legacy[1]!)).toContain("L'ancienne file, qui garde 3 objectifs,");
+	});
+
 	// the Goal status in the composer switch and the status line.
 	it("words the Goal status in French, counts and budgets as they are, and keeps the switch rule", () => {
 		const hooks = globalThis as Record<symbol, unknown>;
@@ -538,6 +589,14 @@ describe("fork: Goal and Plan menus in the harness's language", () => {
 			expect(goalOn("complete")).toBe(false);
 			expect(goalOn(formatStatus(goal({}), 50))).toBe(true);
 			expect(goalOn(undefined)).toBe(false);
+			// A paused goal turns the switch off, in both languages.
+			expect(GOAL_PAUSED_PREFIXES).toEqual(["paused · ", "en pause · "]);
+			expect(goalOn(formatStatus(goal({ status: "paused" }), 50))).toBe(false);
+			expect(goalOn(formatStatus(goal({ status: "paused", safetyPauseCause: "continuation_limit" }), 3))).toBe(
+				false,
+			);
+			expect(goalOn("paused · automatic 3/50")).toBe(false);
+			expect(goalOn(formatStatus(goal({ status: "blocked" }), 50))).toBe(true);
 		} finally {
 			hooks[UI_I18N] = saved;
 		}

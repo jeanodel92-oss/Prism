@@ -47,5 +47,18 @@
 	{ "do": "wait", "selector": ".panel.tree .tree-row" },
 	{ "do": "wait", "selector": "#attachments .attachment", "text": "Screenshot" },
 	{ "do": "count", "selector": "#attachments .attachment", "count": 1 },
+	{ "do": "key", "key": "Escape" },
+	{ "do": "wait", "selector": ".panel.tree", "gone": true },
+	{ "do": "click", "selector": "#new-session", "why": "fork.13.2: the conversation with images goes to sleep, then is opened again" },
+	{ "do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000 },
+	{ "do": "idle-ms", "ms": 0 },
+	{ "do": "reclaim" },
+	{ "do": "awake", "awake": 1, "asleep": 1 },
+	{ "do": "open-nth", "index": 0 },
+	{ "do": "wait", "selector": ".msg.user .attachments.sent .attachment-thumb[width][src^='data:image/png']", "why": "read again without their bytes (messages_view), the images keep their size and are asked for as they are drawn" },
+	{ "do": "sleep", "ms": 500 },
+	{ "do": "count", "selector": ".msg.user .attachments.sent .attachment-thumb[src^='data:image/png']", "count": 3 },
+	{ "do": "absent", "selector": "#toasts .toast.error" },
+	{ "do": "shot", "name": "attachments-reopened" },
 	{ "do": "quit" }
 ]

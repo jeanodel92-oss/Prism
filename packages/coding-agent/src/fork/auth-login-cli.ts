@@ -30,6 +30,7 @@ import {
 	matchLoginProviderOptions,
 	refreshCatalogAfterLogin,
 } from "./login-operations.ts";
+import { savedModelsAccess } from "./saved-models.ts";
 
 /** Line-based terminal I/O for the two commands. Prompts reject when `signal` aborts. */
 export interface AuthTerminal {
@@ -54,6 +55,11 @@ export interface AuthLoginOptions {
 export interface AuthLogoutOptions {
 	modelRuntime: ModelRuntime;
 	terminal: Pick<AuthTerminal, "write" | "error">;
+	/**
+	 * fork: the settings whose saved model list (`enabledModels`, /scoped-models) loses the
+	 * provider's entries, as /logout does. No session runs here, so there is no Ctrl+P scope to follow.
+	 */
+	settingsManager?: SettingsManager;
 }
 
 const LOGIN_USAGE = `${APP_NAME} auth login <provider> [--api-key [<key>]] [--no-browser]`;
@@ -353,13 +359,28 @@ export async function runAuthLogout(args: readonly string[], options: AuthLogout
 		return 1;
 	}
 
-	const result = await logoutProvider(modelRuntime, credential);
+	const { settingsManager } = options;
+	// Only this command's own write is reported below; errors from reading the settings were never this command's.
+	settingsManager?.drainErrors();
+	const saved = settingsManager
+		? savedModelsAccess({
+				settings: settingsManager,
+				scopedModels: () => [],
+				setScopedModels: () => {},
+				available: () => modelRuntime.getAvailableSnapshot(),
+			})
+		: undefined;
+	const result = await logoutProvider(modelRuntime, credential, saved);
 	if ("error" in result) {
 		terminal.error(t(result.error));
 		return 1;
 	}
 	terminal.write(t(result.message));
-	return 0;
+	// The process ends next: the list's change must be on disk first.
+	await settingsManager?.flush();
+	const failed = settingsManager?.drainErrors() ?? [];
+	for (const { error } of failed) terminal.error(fill("Could not save your model list: {0}", error.message));
+	return failed.length > 0 ? 1 : 0;
 }
 
 function readSecret(message: string, signal: AbortSignal, onInterrupt: () => void): Promise<string> {
@@ -454,6 +475,7 @@ export async function runAuthLoginCommand(args: readonly string[]): Promise<bool
 		process.exitCode = await runAuthLogout(rest, {
 			modelRuntime,
 			terminal: { write: (line) => console.log(line), error: (line) => console.error(line) },
+			settingsManager,
 		});
 		return true;
 	}

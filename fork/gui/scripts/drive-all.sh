@@ -163,7 +163,7 @@ for name in "${names[@]}"; do
 		printf '%s\n' '---' 'name: gui-reader' 'description: Read the project carefully' '---' 'Read the requested files.' >"$profile/demo/agent/skills/gui-reader/SKILL.md"
 		echo '{"skills":["-skills/gui-reader/SKILL.md"]}' >"$profile/demo/agent/settings.json"
 		;;
-	qa-session-groups | qa-session-menu | qa-session-menu-touch | qa-missing-folder)
+	qa-session-groups | qa-session-menu | qa-session-menu-touch | qa-missing-folder | qa-folder-menu)
 		# Saved conversations in four other folders, two with the same name, and one in a folder
 		# that exists, for its "+".
 		mkdir -p "$profile/demo/other"

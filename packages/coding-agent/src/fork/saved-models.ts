@@ -288,20 +288,24 @@ export function replacementTitle(pending: PendingReplacement): string {
 export async function offerStaleEntries(
 	saved: SavedModelsAccess | undefined,
 	available: readonly Model<Api>[],
-	ui: Pick<ExtensionUIContext, "confirm" | "notify">,
+	ui: Pick<ExtensionUIContext, "select" | "notify">,
 ): Promise<string[]> {
 	const patterns = saved?.enabledModels();
 	if (!saved || !patterns?.length) return [];
 	const stale = unmatchedEntries(patterns, available);
 	if (stale.length === 0) return [];
-	const remove = await ui.confirm(
-		t("Remove entries from your model list?"),
-		fill(
+	// fork: a choice rather than a yes/no, whose first answer the terminal and the window
+	// preselect: keeping the entries comes first, so Enter never removes them.
+	const keep = t("Keep them");
+	const removeThem = t("Remove them");
+	const choice = await ui.select(
+		`${t("Remove entries from your model list?")}\n${fill(
 			"These entries of your model list (/scoped-models) match no available model: {0}. Remove them? Keep them if a server is only switched off.",
 			stale.join(", "),
-		),
+		)}`,
+		[keep, removeThem],
 	);
-	if (!remove) return [];
+	if (choice !== removeThem) return [];
 	// Read again: the list may have changed while the question was open.
 	const now = saved.enabledModels() ?? [];
 	const removed = now.filter((pattern) => stale.includes(pattern));

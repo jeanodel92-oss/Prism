@@ -62,7 +62,7 @@ vi.mock("../src/modes/rpc/jsonl.js", () => ({
 type NodeListener = Parameters<typeof process.on>[1];
 
 function takeListenerSnapshot(): { stdinEnd: NodeListener[]; signals: Map<NodeJS.Signals, NodeListener[]> } {
-	const signals: NodeJS.Signals[] = ["SIGTERM", "SIGHUP"];
+	const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT", "SIGHUP"];
 	return {
 		stdinEnd: process.stdin.listeners("end") as NodeListener[],
 		signals: new Map(signals.map((signal) => [signal, process.listeners(signal) as NodeListener[]])),
@@ -464,6 +464,11 @@ describe("fork: extension views over RPC", () => {
 		expect((records().find((r) => r.id === "k")?.data as { goalDone: string[] }).goalDone).toEqual([
 			"complete",
 			"terminé",
+		]);
+		// Owner, 2026-12-15: how a paused goal's status starts (its switch off too), in both languages.
+		expect((records().find((r) => r.id === "k")?.data as { goalPaused: string[] }).goalPaused).toEqual([
+			"paused · ",
+			"en pause · ",
 		]);
 	});
 	test("the footer's more… menu, pinned commands and context menu are the terminal's, asked as dialogs", async () => {

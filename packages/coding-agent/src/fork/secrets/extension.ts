@@ -38,6 +38,7 @@ import { onKeyringWarning } from "./keyring.ts";
 import { maskText, maskValue, secretLabel } from "./mask.ts";
 import { credentialsInClear, migrateToKeyring } from "./migration.ts";
 import { MigrationPage, migrationSettingsPage } from "./migration-page.ts";
+import { registerPastedKeyQuestion } from "./pasted-keys.ts";
 import { labelNames } from "./reveal.ts";
 import { registerKeyQuestion } from "./reveal-question.ts";
 
@@ -124,6 +125,8 @@ export default function (pi: ExtensionAPI) {
 	setDebugTextFilter((text) => maskText(text, knownSecrets()));
 	// a label the model writes in a command or a file becomes the key, after a question (reveal.ts).
 	registerKeyQuestion(pi);
+	// fork: a key Prism does not know, typed into a message, is sent only after a question.
+	registerPastedKeyQuestion(pi, labelHint);
 	/** Names whose label the model was told it can use, in this session. */
 	const hinted = new Set<string>();
 	pi.on("session_start", () => hinted.clear());

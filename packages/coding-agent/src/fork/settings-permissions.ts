@@ -7,7 +7,7 @@
  */
 import type { SettingItem } from "@earendil-works/pi-tui";
 import { saveGlobalSetting } from "./global-settings.ts";
-import { fill, labelled, t } from "./i18n/index.ts";
+import { fill, t } from "./i18n/index.ts";
 import type { Mode } from "./permissions.ts";
 import { type SandboxSettings, SandboxSettingsError } from "./sandbox/layout.ts";
 import { shown } from "./settings-domains.ts";
@@ -296,8 +296,9 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 
 	/**
 	 * fork: the sandbox's row. Simple interface: a switch for the session's mode,
-	 * or, while the sandbox is broken, its state and why (Check the sandbox again follows). Advanced interface: one
-	 * page with a switch per mode and /sandbox's technical lines (hosts, D-Bus, settings file).
+	 * which, while the sandbox is broken, shows its state and why, and turns it off for this mode (Check the sandbox
+	 * again follows). Advanced interface: one page with a switch per mode and /sandbox's technical lines (hosts, D-Bus,
+	 * settings file).
 	 */
 	const sandboxRow = (
 		context: SectionContext,
@@ -307,22 +308,20 @@ export function permissionsSection(deps: PermissionSettingsDeps): SettingsSectio
 		const description =
 			"Where commands run: in the sandbox, they write only to the project and caches, see no keys or credentials, and reach only the sites you allow (also /sandbox).";
 		if (!context.advanced()) {
+			// The state is the first value: Enter moves to the next one, and the window's list shows it as chosen.
 			if (state.broken)
 				return {
 					id: "sandbox-state",
 					label: "Sandbox",
-					description,
+					description: [
+						fill("Not working: {0}", t(state.error ?? state.label)),
+						t("Shell commands are blocked until it works; nothing runs outside it."),
+						t(
+							"Switching it off in this mode lets this mode's shell commands run without the sandbox; once it is fixed, choose Check the sandbox again instead.",
+						),
+					].join(" "),
 					currentValue: state.label,
-					...paged((_value, done) => ({
-						kind: "text",
-						title: "Sandbox",
-						lines: [
-							labelled("Sandbox", fill("broken: {0}", t(state.error ?? state.label))),
-							t("Shell commands are blocked until it works; nothing runs outside it."),
-							t("Fix it as said above, then choose Check the sandbox again."),
-						],
-						done: () => done(),
-					})),
+					values: [state.label, SANDBOX_OFF],
 				};
 			return {
 				id: "sandbox-state",

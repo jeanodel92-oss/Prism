@@ -127,7 +127,7 @@ describe("fork: one session_start per RPC session change", () => {
 		});
 		const stdinEnd = process.stdin.listeners("end") as NodeListener[];
 		const signals = new Map(
-			(["SIGTERM", "SIGHUP"] as NodeJS.Signals[]).map((signal) => [
+			(["SIGTERM", "SIGINT", "SIGHUP"] as NodeJS.Signals[]).map((signal) => [
 				signal,
 				process.listeners(signal) as NodeListener[],
 			]),

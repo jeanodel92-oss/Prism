@@ -36,6 +36,7 @@ import { writeFileAtomicSync } from "../fork/secrets/atomic-write.ts";
 import { knownSecrets } from "../fork/secrets/env.ts";
 import { maskValue } from "../fork/secrets/mask.ts";
 import { findParentCycle, parentCycleError } from "../fork/session-cycles.ts";
+import { typedSkillCommand } from "../fork/skill-title.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import {
 	type BashExecutionMessage,
@@ -896,7 +897,8 @@ export async function buildSessionInfo(
 
 			allMessages.push(textContent);
 			if (!firstMessage && message.role === "user") {
-				firstMessage = textContent;
+				// fork: a session started by /skill:name is listed as the command typed, not the skill's expanded text.
+				firstMessage = typedSkillCommand(textContent) ?? textContent;
 			}
 		}
 

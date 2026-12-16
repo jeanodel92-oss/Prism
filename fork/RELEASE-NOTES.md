@@ -5,6 +5,39 @@ site show these notes. Earlier versions (before 1.0.0-fork.12) were private prev
 
 ## [Unreleased]
 
+## [1.0.0-fork.13.2] - 2026-12-15
+
+### Changed
+- Long replies take less work to display as they arrive, both in the terminal and in the window.
+
+### Added
+- In the window's side menu, the folder of the conversation on screen unfolds and moves up. A right click on a folder pins it at the top, or deletes all its conversations (the folder on disk is not touched).
+- A message holding something that looks like an API key Prism does not store now asks first: hide it until the conversation closes, hide it and keep it in the keyring, or send it as typed. Hidden, the key is replaced by a label the model can still use in a command or a file, after you allow it, without ever reading the key. Before, such a key reached the model and the session in clear.
+
+### Fixed
+- In the window, the conversation keeps following its end after you answer a permission question.
+- `/settings` opened right after Prism starts no longer misses the settings of tools that are still loading.
+- Switching to a model without reasoning and back restores the thinking level you had chosen, instead of leaving it off.
+- In the window, a background task's end shows as one line with its log, as in the terminal, instead of the full report sent to the model.
+- In the window, the OK of the panel showing a whole command was dark on dark.
+- Creating, pausing or removing a scheduled task no longer freezes Prism when systemd is slow to answer: Prism keeps working and reports the error after 30 seconds.
+- Repeated compactions now update the previous summary instead of stacking old summaries.
+- Stopping the engine with Ctrl-C now saves the interrupted turn, as other stop signals already did.
+- `prism -p` saves the interrupted turn when it is stopped by Ctrl-C or another stop signal.
+- The old goal queue's warnings read correctly in French.
+- After a context overflow, the retry sends your last message as you wrote it, instead of only a summary of it, when it was long.
+- The window lists your conversations at once when a conversation opens, instead of reading every saved conversation again (seconds on a large history, much longer on a busy machine).
+- Conversations with many images open several times faster in the window and on the phone: images load as you scroll to them.
+- Turning Plan mode on now pauses a running goal instead of clearing it; `/goal resume` picks it up again.
+- `prism auth logout` now also removes that provider's models from your model list, and the startup offer to clean that list no longer selects "remove" by default.
+- Goal stop messages and model counts in settings read correctly in French.
+- When the sandbox stops working, you can turn it off for the current mode from Settings › Permissions & sandbox › Sandbox, in the simple interface too.
+- The working copies Prism keeps to track command changes are readable only by you, even in a repository shared with a group, and are cleared at the end of each turn.
+- A paused goal turns its Goal switch off.
+- A conversation started with `/skill:name` is titled and listed by the command you typed, and the Up arrow recalls that command.
+- An agent's transcript opened while it works offers its message field once it answers.
+- The agent's desktop drag drops more reliably in a busy browser.
+
 ## [1.0.0-fork.13.1] - 2026-12-12
 
 ### Added

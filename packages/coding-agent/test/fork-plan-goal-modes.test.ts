@@ -236,34 +236,58 @@ describe("fork: Plan and Goal modes", () => {
 		for (const name of PLAN_TOOLS) expect(seen[0]?.tools).not.toContain(name);
 	});
 
-	it("asks to leave Goal mode before Plan mode turns on, a paused goal included", async () => {
+	// turning Plan mode on cleared the goal; it now pauses it, and /goal resume continues it.
+	it("pauses a running goal before Plan mode turns on, and /goal resume continues it after leaving Plan mode", async () => {
 		const { harness, plan, ctx, questions, answers } = await start();
 		const seen: Array<{ tools: string[]; goal?: string }> = [];
-		harness.setResponses([goalTool("goal_wait", seen)]);
+		// The goal's first turn waits for the user: the goal stays active while the session is idle.
+		harness.setResponses([goalTool("goal_wait", seen), fauxAssistantMessage("Waiting for the test.")]);
 		await harness.session.prompt("/goal Write the docs");
+		await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5_000 });
 		await harness.session.waitForIdle();
 		expect(goalBridge()?.current()?.status).toBe("active");
 
+		// No changes nothing.
 		await plan.toggle(ctx);
-		expect(questions).toEqual(["Leave Goal mode?"]);
+		expect(questions).toEqual(["Pause the goal?"]);
 		expect(plan.enabled?.()).toBe(false);
-		expect(goalBridge()?.current()?.text).toBe("Write the docs");
+		expect(goalBridge()?.current()).toEqual({ text: "Write the docs", status: "active" });
 
-		await harness.session.prompt("/goal pause");
-		await harness.session.waitForIdle();
-		expect(goalBridge()?.current()?.status).toBe("paused");
+		// Yes pauses the goal, never clears it.
 		answers.push(true);
 		await plan.toggle(ctx);
-		expect(questions).toEqual(["Leave Goal mode?", "Leave Goal mode?"]);
-		expect(goalBridge()?.current()).toBeUndefined();
+		expect(questions).toEqual(["Pause the goal?", "Pause the goal?"]);
 		expect(plan.enabled?.()).toBe(true);
+		expect(goalBridge()?.current()).toEqual({ text: "Write the docs", status: "paused" });
+
+		// A goal that does not run does not stop Plan mode: no question.
+		await plan.toggle(ctx);
+		expect(plan.enabled?.()).toBe(false);
+		await plan.toggle(ctx);
+		expect(plan.enabled?.()).toBe(true);
+		expect(questions).toHaveLength(2);
+		expect(goalBridge()?.current()?.status).toBe("paused");
+
+		// The reverse: resuming asks to leave Plan mode, then the same goal runs again.
+		harness.setResponses([goalTool("goal_complete", seen)]);
+		answers.push(true);
+		await harness.session.prompt("/goal resume");
+		await vi.waitFor(() => expect(seen).toHaveLength(2), { timeout: 5_000 });
+		await harness.session.waitForIdle();
+		expect(questions).toEqual(["Pause the goal?", "Pause the goal?", "Leave Plan mode?"]);
+		expect(plan.enabled?.()).toBe(false);
+		expect(seen[1]?.goal).toBe("Write the docs");
+		for (const name of GOAL_TOOLS) expect(seen[1]?.tools).toContain(name);
 	});
 
-	it("refuses with what to do when nobody can answer", async () => {
-		const goals = { current: () => ({ text: "Ship it", status: "paused" }), clear: () => {}, start: async () => {} };
+	it("refuses with what to do when nobody can answer, and lets a paused goal be", async () => {
+		const goal = { text: "Ship it", status: "active" };
+		const goals = { current: () => goal, clear: () => {}, pause: () => {}, start: async () => {} };
 		(globalThis as Record<symbol, unknown>)[Symbol.for("prism.goal")] = goals;
 		const ctx = { hasUI: false, isIdle: () => true } as unknown as ExtensionContext;
-		await expect(leaveOtherMode("plan", ctx)).rejects.toThrow("clear the goal first (/goal clear)");
+		await expect(leaveOtherMode("plan", ctx)).rejects.toThrow("pause the goal first (/goal pause)");
+		goal.status = "paused";
+		await expect(leaveOtherMode("plan", ctx)).resolves.toBe(true);
 		delete (globalThis as Record<symbol, unknown>)[Symbol.for("prism.goal")];
 	});
 

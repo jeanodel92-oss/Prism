@@ -32,7 +32,10 @@
  * `after` and `role` are the timestamp and role of the message the line follows in the session, `last` the branch's last entry,
  * the next `since`),
  * `session_preview {path}` → `{messages, turns} | {}` (another saved session's messages and turn lines, read without
- * opening it, for a client that shows it while its own engine starts; `{}` for a file it does not read as is),
+ * opening it, for a client that shows it while its own engine starts; `{}` for a file it does not read as is; images
+ * without their bytes),
+ * `messages_view` → `{messages}` (`get_messages` with each image's bytes left out, message-images.ts), `message_image {ref}`
+ * → `{data, mimeType} | {error}` (one of those images),
  * `memory_get` → `{global: {path, text}, project: {path, text} | null}` (the memory files; the project's only in a trusted project),
  * `recent_projects` → `{folders}` (the project folders of the saved sessions, most recently used first, without this one),
  * `reload` → `{message, error?}` (the terminal's /reload: the same session reads its settings, extensions,
@@ -51,7 +54,7 @@
  * `{state, error?}` (the settings of /settings › Permissions & sandbox as data, sandbox-panel.ts).
  * `sessions_list {all?}` → `{current, sessions}`, `sessions_search {query, all?}` → `{hits}`, `sessions_rename {path, name}`, `sessions_delete {path}` → `{method?, error?}`,
  * `sessions_export {path, format: "html" | "jsonl", folder?}` → `{path?, error?}` (a saved session into a folder, never over a file
- * there; without a folder, a new temporary one, for the phone to download), `sessions_marks {order?, pinned?, archived?}` →
+ * there; without a folder, a new temporary one, for the phone to download), `sessions_marks {order?, pinned?, archived?, pinnedFolders?}` →
  * `{marks}` (the side menu's folder order, pinned and archived sessions, session-marks.ts; `sessions_list` carries them too),
  * `schedule_get`, `schedule_preview {form}`, `schedule_create {form, fingerprint}`, `schedule_pause {task, paused}`, `schedule_remove {task}` →
  * `{state, summary?, fingerprint?, error?}` (/schedule as data, schedule-command.ts; `schedule_create` creates only the
@@ -117,6 +120,7 @@ import { fill, getLanguage, resolveLanguage, setLanguage, t } from "./i18n/index
 import { hasNativeMenus } from "./interactive-client.ts";
 import { showNativeLogin, showNativeLogout } from "./login-native.ts";
 import { memorySnapshot } from "./memory.ts";
+import { messageImage, messagesWithImageRefs } from "./message-images.ts";
 import { setClientFocused } from "./notify.ts";
 import { within } from "./path-within.ts";
 import {
@@ -171,6 +175,8 @@ const COMMANDS = new Set([
 	"clipboard_files",
 	"get_turns",
 	"session_preview",
+	"messages_view",
+	"message_image",
 	"perm_export",
 	"perm_import",
 	"perm_get",
@@ -300,6 +306,11 @@ export function handleBuiltinCommand(
 				);
 			case "session_preview":
 				return sessionPreview(session, command.path);
+			// a conversation opens without carrying its images; the page asks for each one it draws.
+			case "messages_view":
+				return { messages: messagesWithImageRefs(session.messages) };
+			case "message_image":
+				return messageImage(session.messages, command.ref);
 			// the window's "Choose a project folder" lists the folders worked in lately.
 			case "recent_projects":
 				return {
@@ -1073,7 +1084,7 @@ async function permissionsCommand(session: AgentSession, command: Command): Prom
 }
 
 /** The scheduled tasks screen's operations; every answer carries the state after it, or why it was refused. */
-function scheduleCommand(session: AgentSession, command: Command): object {
+async function scheduleCommand(session: AgentSession, command: Command): Promise<object> {
 	const ctx = session.extensionRunner.createContext();
 	const panel = schedulePanel(ctx);
 	if (!panel) throw new Error("Scheduled tasks are not available here.");
@@ -1082,13 +1093,13 @@ function scheduleCommand(session: AgentSession, command: Command): object {
 	let error: string | undefined;
 	let summary: string | undefined;
 	let fingerprint: string | undefined;
-	if (command.type === "schedule_preview") ({ summary, error, fingerprint } = panel.preview(ctx, form));
+	if (command.type === "schedule_preview") ({ summary, error, fingerprint } = await panel.preview(ctx, form));
 	else if (command.type === "schedule_create")
-		error = panel.create(ctx, form, typeof command.fingerprint === "string" ? command.fingerprint : undefined);
-	else if (command.type === "schedule_pause") error = panel.pause(id, command.paused === true);
-	else if (command.type === "schedule_remove") error = panel.remove(id);
+		error = await panel.create(ctx, form, typeof command.fingerprint === "string" ? command.fingerprint : undefined);
+	else if (command.type === "schedule_pause") error = await panel.pause(id, command.paused === true);
+	else if (command.type === "schedule_remove") error = await panel.remove(id);
 	return {
-		state: panel.snapshot(ctx),
+		state: await panel.snapshot(ctx),
 		...(summary ? { summary } : {}),
 		...(fingerprint ? { fingerprint } : {}),
 		...(error ? { error } : {}),
@@ -1165,7 +1176,10 @@ function sessionPreview(session: AgentSession, target: unknown): object {
 	const header = loadEntriesFromFile(target)[0];
 	if (header?.type !== "session" || header.version !== CURRENT_SESSION_VERSION) return {};
 	const preview = SessionManager.open(target);
-	return { messages: preview.buildSessionProjection().messages, turns: turns(preview, session, undefined).turns };
+	return {
+		messages: messagesWithImageRefs(preview.buildSessionProjection().messages, true),
+		turns: turns(preview, session, undefined).turns,
+	};
 }
 
 /** The terminal's /reload, with its refusals and its messages. */

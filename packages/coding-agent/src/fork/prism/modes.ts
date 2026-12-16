@@ -16,6 +16,16 @@ export const planOn = (status: string | undefined): boolean =>
 /** fork: the Goal status of a finished goal, which the goal module words in the interface language too. */
 export const GOAL_DONE_STATUSES: readonly string[] = ["complete", FR.complete ?? "complete"];
 
-/** Whether the composer's Goal switch is on: a goal is set and not finished. */
+/**
+ * fork: the start of every status of a paused goal, in both languages. Plan mode pauses a running
+ * goal, and the two switches must not both look on; `/goal resume` turns Goal on again.
+ */
+export const GOAL_PAUSED_PREFIXES: readonly string[] = ["paused · ", FR["paused · {automatic}"]?.split("{")[0] ?? ""]
+	.filter((prefix) => prefix !== "")
+	.filter((prefix, index, all) => all.indexOf(prefix) === index);
+
+/** Whether the composer's Goal switch is on: a goal is set, not finished and not paused. */
 export const goalOn = (status: string | undefined): boolean =>
-	status !== undefined && !GOAL_DONE_STATUSES.includes(status);
+	status !== undefined &&
+	!GOAL_DONE_STATUSES.includes(status) &&
+	!GOAL_PAUSED_PREFIXES.some((prefix) => status.startsWith(prefix));

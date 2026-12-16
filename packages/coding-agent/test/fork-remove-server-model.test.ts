@@ -107,7 +107,7 @@ describe("fork: removing a model or a server from models.json", () => {
 		expect(homePage.items.map((item) => item.id)).toContain("remove-model");
 		expect(homePage.items.map((item) => item.id)).not.toContain("remove-server");
 		expect(open(server).items.find((item) => item.id === "remove-server")?.label).toBe(
-			"Remove the server home and its 2 model(s)",
+			"Remove the server home and its 2 models",
 		);
 		expect(open(anthropic).items.map((item) => item.id)).not.toContain("remove-model");
 	});

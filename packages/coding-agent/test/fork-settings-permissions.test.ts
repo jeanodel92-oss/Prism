@@ -233,21 +233,35 @@ describe("fork: Permissions & sandbox in /settings", () => {
 		expect(done).toHaveBeenCalledWith("changed");
 	});
 
-	it("shows a broken sandbox's state and the check in the simple interface, without a switch or the technical lines", async () => {
+	// maintainer's feedback, fixed 2026-12-15: a broken sandbox opened a read-only page in the simple
+	// interface, with no way to go without it in this mode, as /sandbox's notice tells the user to.
+	it("shows a broken sandbox's state and the check in the simple interface, and switches it off for this mode", async () => {
 		const { deps } = fakeDeps(true, true);
 		const items = domainItems(deps, false);
 		const ids = items.map((item) => item.id);
 		expect(ids).toEqual(expect.arrayContaining(["sandbox-state", "sandbox-check"]));
 		const state = items.find((item) => item.id === "sandbox-state")!;
 		expect(state.currentValue).toBe("not working");
-		expect(state.values).toBeUndefined();
-		const lines = state.submenu!(state.currentValue, vi.fn()).render(100).map(plain).join("\n");
-		expect(lines).toContain("Sandbox: broken: bubblewrap failed.");
-		expect(lines).toContain("Fix it as said above, then choose Check the sandbox again.");
-		expect(lines).not.toMatch(/settings\.json|Allowed hosts|D-Bus/);
+		// The state first: Enter moves to « off », and the window's list shows the state as chosen.
+		expect(state.values).toEqual(["not working", "off in this mode"]);
+		expect(state.submenu).toBeUndefined();
+		expect(state.description).toContain("Not working: bubblewrap failed.");
+		expect(state.description).toContain("without the sandbox");
+		expect(state.description).not.toMatch(/settings\.json|Allowed hosts|D-Bus/);
+		setLanguage("fr");
+		const fr = domainItems(deps, false).find((item) => item.id === "sandbox-state")!;
+		expect(fr.description).toContain("Ne fonctionne pas : ");
+		expect(fr.description).toContain("La désactiver dans ce mode");
+		setLanguage("en");
 		// The advanced page still has the switches, to go without it in this mode.
 		const advanced = domainItems(deps).find((item) => item.id === "sandbox-state")!;
 		expect(advanced.submenu!(advanced.currentValue, vi.fn()).render(100).map(plain).join("\n")).toMatch(/ask +on/);
+		// Choosing the state saves nothing; « off » saves this mode off, as the window's /perm box does.
+		const section = permissionsSection(deps);
+		await section.onChange!("sandbox-state", "not working");
+		expect(deps.saveSandbox).not.toHaveBeenCalled();
+		await section.onChange!("sandbox-state", "off in this mode");
+		expect(deps.saveSandbox).toHaveBeenLastCalledWith(["modes", "ask"], false);
 	});
 
 	it("an untrusted project's rules are neither shown nor asked for", () => {

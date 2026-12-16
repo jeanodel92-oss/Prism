@@ -424,6 +424,11 @@ export default function (pi: ExtensionAPI) {
 				"warning",
 			);
 	});
+	// fork: the command tracker's private Git folder is emptied after each prompt run.
+	pi.on("agent_end", async (_event, ctx) => {
+		commandChangeTracker(ctx).endRun();
+	});
+
 	pi.on("turn_end", async (_event, ctx) => {
 		// A call blocked before it ran gets no result.
 		commandTurns.clear();

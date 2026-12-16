@@ -134,7 +134,10 @@ export function trackProducedFiles(pi: ExtensionAPI): (ctx: ExtensionContext) =>
 		flush();
 		commandChangeTracker(ctx).endTurn();
 	});
-	pi.on("agent_end", async () => flush());
+	pi.on("agent_end", async (_event, ctx) => {
+		flush();
+		commandChangeTracker(ctx).endRun();
+	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		flush();
 		commandChangeTracker(ctx).stop();

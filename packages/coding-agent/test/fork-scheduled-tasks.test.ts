@@ -34,6 +34,7 @@ import {
 	realSystemd,
 	recordRun,
 	removeTask,
+	runHostCommand,
 	type ScheduledTask,
 	type SystemdUser,
 	scheduledUnits,
@@ -84,7 +85,7 @@ describe("fork: scheduled tasks", () => {
 		systemd = {
 			calls,
 			unitDir: () => join(root, "units"),
-			systemctl: (args) => {
+			systemctl: async (args) => {
 				calls.push(args);
 				return { ok: true, output: args[0] === "is-enabled" ? "enabled" : "" };
 			},
@@ -101,7 +102,7 @@ describe("fork: scheduled tasks", () => {
 	});
 
 	describe("the units", () => {
-		it("start Prism with --scheduled only, once, without restart, and catch up through Persistent", () => {
+		it("start Prism with --scheduled only, once, without restart, and catch up through Persistent", async () => {
 			const { service, timer } = scheduledUnits(task({ cwd: "/home/u/50% $HOME" }), {
 				command: "/usr/bin/node",
 				args: ["/opt/prism/cli.js", "--scheduled", "nightly"],
@@ -121,7 +122,7 @@ describe("fork: scheduled tasks", () => {
 				scheduledUnits(task({ cwd: "/tmp/a\nExecStartPre=/bin/evil" }), { command: "/usr/bin/node", args: [] }),
 			).toThrow("line break");
 		});
-		it.skipIf(!hasSystemdAnalyze)("pass systemd-analyze verify, without being installed", () => {
+		it.skipIf(!hasSystemdAnalyze)("pass systemd-analyze verify, without being installed", async () => {
 			const dir = join(root, "verify");
 			mkdirSync(dir);
 			const { service, timer } = scheduledUnits(task(), { command: process.execPath, args: ["--version"] });
@@ -141,28 +142,28 @@ describe("fork: scheduled tasks", () => {
 			expect(`${result.stdout}${result.stderr}`.trim()).toBe("");
 			expect(result.status).toBe(0);
 		});
-		it.skipIf(!hasSystemdAnalyze)("read the calendar with systemd's own parser", () => {
-			const next = nextElapse("*-*-* 03:00", systemd, new Date(2026, 9, 28, 2, 0));
+		it.skipIf(!hasSystemdAnalyze)("read the calendar with systemd's own parser", async () => {
+			const next = await nextElapse("*-*-* 03:00", systemd, new Date(2026, 9, 28, 2, 0));
 			expect(next).toMatchObject({ normalized: "*-*-* 03:00:00" });
 			if ("at" in next) expect(next.at.getTime()).toBe(new Date(2026, 9, 28, 3, 0).getTime());
-			expect(nextElapse("every tuesday-ish", systemd)).toHaveProperty("error");
+			expect(await nextElapse("every tuesday-ish", systemd)).toHaveProperty("error");
 		});
-		it("read the next elapse in a UTC zone, where systemd prints no separate UTC line", () => {
+		it("read the next elapse in a UTC zone, where systemd prints no separate UTC line", async () => {
 			const output = [
 				"  Original form: *-*-* 15:40",
 				"Normalized form: *-*-* 15:40:00",
 				"    Next elapse: Wed 2026-10-28 15:40:00 UTC",
 				"       From now: 14min left",
 			].join("\n");
-			const utcZone: SystemdUser = { ...systemd, analyze: () => ({ ok: true, output }) };
-			const next = nextElapse("*-*-* 15:40", utcZone);
+			const utcZone: SystemdUser = { ...systemd, analyze: async () => ({ ok: true, output }) };
+			const next = await nextElapse("*-*-* 15:40", utcZone);
 			expect(next).toMatchObject({ normalized: "*-*-* 15:40:00" });
 			if ("at" in next) expect(next.at.toISOString()).toBe("2026-10-28T15:40:00.000Z");
 		});
 	});
 
 	describe("what the timer starts", () => {
-		it("refuses a Prism an agent could change: its sources, a Git working tree, the task's folder", () => {
+		it("refuses a Prism an agent could change: its sources, a Git working tree, the task's folder", async () => {
 			expect(unsafeLauncher(installed, project)).toBeUndefined();
 			const checkout = join(root, "pi");
 			mkdirSync(join(checkout, "packages", "coding-agent", "src"), { recursive: true });
@@ -188,7 +189,9 @@ describe("fork: scheduled tasks", () => {
 			expect(unsafeLauncher(fromCheckout, project)).toContain("Git working tree");
 			rmSync(join(checkout, ".git"), { recursive: true });
 			expect(unsafeLauncher(fromCheckout, checkout)).toContain("in the task's folder");
-			expect(() => installTask(task({ cwd: checkout }), systemd, undefined, fromCheckout)).toThrow("task's folder");
+			await expect(installTask(task({ cwd: checkout }), systemd, undefined, fromCheckout)).rejects.toThrow(
+				"task's folder",
+			);
 			expect(systemd.calls).toEqual([]);
 		});
 		// review, point 2: anything sandboxed commands may write, not only the task's folder.
@@ -209,11 +212,11 @@ describe("fork: scheduled tasks", () => {
 				home = join(root, "home");
 				mkdirSync(home);
 			});
-			it("refuses one run by npx from npm's cache", () => {
+			it("refuses one run by npx from npm's cache", async () => {
 				const launcher = prismAt(join(home, ".npm", "_npx", "0a1b", "node_modules", "prism"));
 				expect(unsafeLauncher(launcher, project, home)).toContain("sandboxed commands can change");
 			});
-			it("refuses one reached through a link, whatever the link's own folder", () => {
+			it("refuses one reached through a link, whatever the link's own folder", async () => {
 				const real = prismAt(join(home, ".npm", "prism"));
 				mkdirSync(join(root, "opt"));
 				symlinkSync(join(home, ".npm", "prism"), join(root, "opt", "prism"));
@@ -227,7 +230,7 @@ describe("fork: scheduled tasks", () => {
 				expect(unsafeLauncher(real, project, home)).toContain("sandboxed commands can change");
 				expect(unsafeLauncher(linked, project, home)).toContain("sandboxed commands can change");
 			});
-			it("refuses one in a folder the settings let commands write", () => {
+			it("refuses one in a folder the settings let commands write", async () => {
 				const launcher = prismAt(join(root, "tools", "prism"));
 				expect(unsafeLauncher(launcher, project, home)).toBeUndefined();
 				writeFileSync(
@@ -236,7 +239,7 @@ describe("fork: scheduled tasks", () => {
 				);
 				expect(unsafeLauncher(launcher, project, home)).toContain("sandboxed commands can change");
 			});
-			it("refuses a Node.js the commands can change", () => {
+			it("refuses a Node.js the commands can change", async () => {
 				const node = join(home, ".npm", "node", "bin", "node");
 				mkdirSync(dirname(node), { recursive: true });
 				writeFileSync(node, "");
@@ -249,7 +252,7 @@ describe("fork: scheduled tasks", () => {
 				expect(unsafeLauncher(launcher, project, home)).toContain("sandboxed commands can change");
 			});
 		});
-		it("keeps task definitions out of the agent's reach, in every mode", () => {
+		it("keeps task definitions out of the agent's reach, in every mode", async () => {
 			const file = join(agentDir, "scheduled", "nightly.json");
 			for (const mode of ["ask", "broad", "unrestricted"] as const) {
 				expect(decidePermission("write", { path: file, content: "{}" }, project, { mode })).toMatchObject({
@@ -261,16 +264,31 @@ describe("fork: scheduled tasks", () => {
 		});
 	});
 
+	// fork: a user systemd that ran no job kept `systemctl enable --now` waiting 30 s,
+	// twice, and Prism froze that long. systemctl is now awaited, never waited for synchronously.
+	it("waits for systemctl without blocking Prism, and gives up after its time limit", async () => {
+		let ticks = 0;
+		const ticker = setInterval(() => ticks++, 10);
+		const started = Date.now();
+		const result = await runHostCommand("sleep", ["5"], 300);
+		clearInterval(ticker);
+		expect(Date.now() - started).toBeLessThan(2_000);
+		expect(ticks).toBeGreaterThan(5);
+		expect(result).toEqual({ ok: false, output: "sleep did not answer within 0.3 seconds." });
+		expect(await runHostCommand("sh", ["-c", "echo out; echo err >&2"])).toEqual({ ok: true, output: "out\nerr" });
+		expect((await runHostCommand("sh", ["-c", "exit 3"])).ok).toBe(false);
+	});
+
 	describe("installing", () => {
-		it("writes both units and enables the timer; pause, resume and removal go through systemctl --user", () => {
-			installTask(task(), systemd, undefined, installed);
+		it("writes both units and enables the timer; pause, resume and removal go through systemctl --user", async () => {
+			await installTask(task(), systemd, undefined, installed);
 			const units = join(root, "units");
 			expect(readFileSync(join(units, unitName("nightly", "timer")), "utf8")).toContain("OnCalendar=*-*-* 03:00");
 			expect(existsSync(join(units, unitName("nightly", "service")))).toBe(true);
 			expect(readScheduledTask("nightly")).toMatchObject({ prompt: "Run the tests and fix what fails" });
-			setTaskPaused("nightly", true, systemd);
-			setTaskPaused("nightly", false, systemd);
-			removeTask("nightly", systemd);
+			await setTaskPaused("nightly", true, systemd);
+			await setTaskPaused("nightly", false, systemd);
+			await removeTask("nightly", systemd);
 			expect(systemd.calls).toEqual([
 				["daemon-reload"],
 				["enable", "--now", "prism-task-nightly.timer"],
@@ -288,7 +306,7 @@ describe("fork: scheduled tasks", () => {
 		// review, point 5: a failed step leaves no task behind, and a removal never reports a false success.
 		const failing = (step: string): SystemdUser & { calls: string[][] } => ({
 			...systemd,
-			systemctl: (args) => {
+			systemctl: async (args) => {
 				systemd.calls.push(args);
 				return args.join(" ").startsWith(step) ? { ok: false, output: `${step} failed` } : { ok: true, output: "" };
 			},
@@ -299,19 +317,22 @@ describe("fork: scheduled tasks", () => {
 			expect(existsSync(join(units(), unitName("nightly", "timer")))).toBe(false);
 			expect(existsSync(join(units(), unitName("nightly", "service")))).toBe(false);
 		};
-		it.each(["daemon-reload", "enable"])("undoes the creation when systemctl %s fails, and can try again", (step) => {
-			expect(() => installTask(task(), failing(step), undefined, installed)).toThrow(`${step} failed`);
-			nothingLeft();
-			if (step === "enable")
-				expect(systemd.calls).toContainEqual(["disable", "--now", unitName("nightly", "timer")]);
-			systemd.calls.length = 0;
-			installTask(task(), systemd, undefined, installed);
-			expect(readScheduledTask("nightly")).toBeDefined();
-		});
-		it("keeps the task and says it may still run when the timer cannot be disabled after a failed enable", () => {
+		it.each(["daemon-reload", "enable"])(
+			"undoes the creation when systemctl %s fails, and can try again",
+			async (step) => {
+				await expect(installTask(task(), failing(step), undefined, installed)).rejects.toThrow(`${step} failed`);
+				nothingLeft();
+				if (step === "enable")
+					expect(systemd.calls).toContainEqual(["disable", "--now", unitName("nightly", "timer")]);
+				systemd.calls.length = 0;
+				await installTask(task(), systemd, undefined, installed);
+				expect(readScheduledTask("nightly")).toBeDefined();
+			},
+		);
+		it("keeps the task and says it may still run when the timer cannot be disabled after a failed enable", async () => {
 			const both: SystemdUser & { calls: string[][] } = {
 				...systemd,
-				systemctl: (args) => {
+				systemctl: async (args) => {
 					systemd.calls.push(args);
 					return args[0] === "enable" || args[0] === "disable"
 						? { ok: false, output: `${args[0]} failed` }
@@ -320,7 +341,7 @@ describe("fork: scheduled tasks", () => {
 			};
 			let message = "";
 			try {
-				installTask(task(), both, undefined, installed);
+				await installTask(task(), both, undefined, installed);
 			} catch (error) {
 				message = (error as Error).message;
 			}
@@ -331,12 +352,12 @@ describe("fork: scheduled tasks", () => {
 			expect(readScheduledTask("nightly")).toBeDefined();
 			expect(existsSync(join(units(), unitName("nightly", "timer")))).toBe(true);
 			expect(existsSync(join(units(), unitName("nightly", "service")))).toBe(true);
-			removeTask("nightly", systemd);
+			await removeTask("nightly", systemd);
 			nothingLeft();
 		});
-		it("undoes the creation when a unit cannot be written", () => {
+		it("undoes the creation when a unit cannot be written", async () => {
 			mkdirSync(join(units(), unitName("nightly", "timer")), { recursive: true });
-			expect(() => installTask(task(), systemd, undefined, installed)).toThrow();
+			await expect(installTask(task(), systemd, undefined, installed)).rejects.toThrow();
 			expect(readScheduledTask("nightly")).toBeUndefined();
 			expect(existsSync(join(units(), unitName("nightly", "service")))).toBe(false);
 			// What the installation did not write is not its to remove.
@@ -345,45 +366,45 @@ describe("fork: scheduled tasks", () => {
 		});
 		// two dialogs opened before the first creation. The second
 		// replaced the first task, and when its installation failed, its undoing removed the first task's files.
-		it("refuses a name another task took since the question, and leaves that task whole", () => {
-			installTask(task({ prompt: "First" }), systemd, undefined, installed);
+		it("refuses a name another task took since the question, and leaves that task whole", async () => {
+			await installTask(task({ prompt: "First" }), systemd, undefined, installed);
 			recordRun("nightly", { at: "2026-10-28T03:00:00.000Z", outcome: "finished" });
 			const timer = readFileSync(join(units(), unitName("nightly", "timer")), "utf8");
 			systemd.calls.length = 0;
 			for (const systemctl of [systemd, failing("daemon-reload")])
-				expect(() =>
+				await expect(
 					installTask(task({ prompt: "Second", onCalendar: "daily" }), systemctl, undefined, installed),
-				).toThrow("A task named nightly already exists.");
+				).rejects.toThrow("A task named nightly already exists.");
 			expect(readScheduledTask("nightly")?.prompt).toBe("First");
 			expect(lastRuns("nightly")).toHaveLength(1);
 			expect(readFileSync(join(units(), unitName("nightly", "timer")), "utf8")).toBe(timer);
 			expect(systemd.calls).toEqual([]);
 			expect(readdirSync(join(agentDir, "scheduled")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 		});
-		it("reports a failed removal and keeps the task, then removes it once systemctl works", () => {
-			installTask(task(), systemd, undefined, installed);
-			expect(() => removeTask("nightly", failing("disable"))).toThrow("disable failed");
+		it("reports a failed removal and keeps the task, then removes it once systemctl works", async () => {
+			await installTask(task(), systemd, undefined, installed);
+			await expect(removeTask("nightly", failing("disable"))).rejects.toThrow("disable failed");
 			expect(readScheduledTask("nightly")).toBeDefined();
 			expect(existsSync(join(units(), unitName("nightly", "timer")))).toBe(true);
-			expect(() => removeTask("nightly", failing("daemon-reload"))).toThrow("daemon-reload failed");
+			await expect(removeTask("nightly", failing("daemon-reload"))).rejects.toThrow("daemon-reload failed");
 			expect(readScheduledTask("nightly")).toBeDefined();
-			removeTask("nightly", systemd);
+			await removeTask("nightly", systemd);
 			nothingLeft();
 			// Removing again, with its units already gone, is not an error.
-			removeTask("nightly", failing("disable"));
+			await removeTask("nightly", failing("disable"));
 		});
 	});
 
 	describe("the run", () => {
 		const chdir = () => {};
-		it("refuses an unknown task, other arguments and a sandbox turned off", () => {
-			expect(prepareScheduledRun(["--scheduled", "nope"], { agentDir, chdir })).toMatchObject({ exit: 2 });
+		it("refuses an unknown task, other arguments and a sandbox turned off", async () => {
+			expect(await prepareScheduledRun(["--scheduled", "nope"], { agentDir, chdir })).toMatchObject({ exit: 2 });
 			writeScheduledTask(task());
 			expect(
-				prepareScheduledRun(["--scheduled", "nightly", "--perm-mode", "unrestricted"], { agentDir, chdir }),
+				await prepareScheduledRun(["--scheduled", "nightly", "--perm-mode", "unrestricted"], { agentDir, chdir }),
 			).toMatchObject({ exit: 1 });
 			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ sandbox: { modes: { ask: false } } }));
-			expect(prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir })).toMatchObject({
+			expect(await prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir })).toMatchObject({
 				exit: 1,
 				message: expect.stringContaining("sandbox is off"),
 			});
@@ -391,9 +412,9 @@ describe("fork: scheduled tasks", () => {
 		});
 		it.skipIf(!hasSystemdAnalyze)(
 			"runs on time in ask mode with its budgets, and reports a late run without running it",
-			() => {
+			async () => {
 				writeScheduledTask(task({ model: "faux/model" }));
-				const onTime = prepareScheduledRun(["--scheduled", "nightly"], {
+				const onTime = await prepareScheduledRun(["--scheduled", "nightly"], {
 					agentDir,
 					chdir,
 					systemd,
@@ -418,7 +439,7 @@ describe("fork: scheduled tasks", () => {
 				});
 				// The run above still holds the lock in this process: the next one is skipped.
 				expect(
-					prepareScheduledRun(["--scheduled", "nightly"], {
+					await prepareScheduledRun(["--scheduled", "nightly"], {
 						agentDir,
 						chdir,
 						systemd,
@@ -428,7 +449,7 @@ describe("fork: scheduled tasks", () => {
 				rmSync(join(agentDir, "scheduled", "nightly.lock"));
 				// Started at boot, five hours after 03:00.
 				expect(
-					prepareScheduledRun(["--scheduled", "nightly"], {
+					await prepareScheduledRun(["--scheduled", "nightly"], {
 						agentDir,
 						chdir,
 						systemd,
@@ -438,11 +459,13 @@ describe("fork: scheduled tasks", () => {
 				expect(lastRuns("nightly").map((run) => run.outcome)).toEqual(["started", "skipped-running", "missed"]);
 			},
 		);
-		it.skipIf(!hasSystemdAnalyze)("takes over the lock of a run that died", () => {
+		it.skipIf(!hasSystemdAnalyze)("takes over the lock of a run that died", async () => {
 			writeScheduledTask(task({ catchUp: "run" }));
 			mkdirSync(join(agentDir, "scheduled"), { recursive: true });
 			writeFileSync(join(agentDir, "scheduled", "nightly.lock"), "999999999");
-			expect(prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir, systemd })).toHaveProperty("args");
+			expect(await prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir, systemd })).toHaveProperty(
+				"args",
+			);
 			rmSync(join(agentDir, "scheduled", "nightly.lock"));
 		});
 	});
@@ -855,7 +878,7 @@ describe("fork: scheduled tasks", () => {
 					expect.objectContaining({ commands: [], writes: [], hosts: ["api.github.com", "*.example.com"] }),
 				]);
 				for (const bad of ["localhost:8080", "https://x.com", "10.0.0.1"]) {
-					removeTask("build-check", systemd);
+					await removeTask("build-check", systemd);
 					const refused = await start({
 						inputs: inputs(bad),
 						selects: ["New scheduled task", "Monday to Friday", "No", "No"],

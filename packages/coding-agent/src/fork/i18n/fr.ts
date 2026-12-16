@@ -532,6 +532,16 @@ export const FR: Record<string, string> = {
 	"npm:name, git:github.com/user/repo, a URL (of a repository or a SKILL.md file) or a local folder":
 		"npm:nom, git:github.com/utilisateur/depot, une URL (d’un dépôt ou d’un fichier SKILL.md) ou un dossier local",
 	"Replace this skill?": "Remplacer ce skill ?",
+	"{0} did not answer within {1} seconds.": "{0} n’a pas répondu en {1} secondes.",
+	"Hide it until this conversation closes": "La masquer jusqu’à la fermeture de la conversation",
+	"Hide it and keep it in the keyring": "La masquer et la garder dans le trousseau",
+	"Hide it and keep it in auth.json": "La masquer et la garder dans auth.json",
+	"Send it as typed": "L’envoyer telle quelle",
+	"API key detected in the message ({0}). Hidden, the model can still use it without reading it.":
+		"Clé d’API détectée dans le message ({0}). Masquée, le modèle peut s’en servir sans la lire.",
+	"The key could not be saved ({0}); it is hidden until this conversation closes.":
+		"La clé n’a pas pu être enregistrée ({0}) ; elle est masquée jusqu’à la fermeture de la conversation.",
+	"the key was not saved": "la clé n’a pas été enregistrée",
 	"A skill named {0} is already in {1}.": "Un skill nommé {0} se trouve déjà dans {1}.",
 	"Installed the skill {0} in {1}.": "Skill {0} installé dans {1}.",
 	"{0} could not be installed: {1}": "{0} n’a pas pu être installé : {1}",
@@ -2358,7 +2368,8 @@ export const FR: Record<string, string> = {
 	"{0} is not a server added to models.json.": "{0} n'est pas un serveur ajouté à models.json.",
 	"Enter again removes this model from Prism, Esc keeps it":
 		"Entrée à nouveau retire ce modèle de Prism, Échap le garde",
-	"Remove the server {0} and its {1} model(s)": "Retirer le serveur {0} et ses {1} modèle(s)",
+	"Remove the server {0} and its model": "Retirer le serveur {0} et son modèle",
+	"Remove the server {0} and its {1} models": "Retirer le serveur {0} et ses {1} modèles",
 	"Enter again removes the server and its models, Esc keeps them":
 		"Entrée à nouveau retire le serveur et ses modèles, Échap les garde",
 	"Removed the server {0} and its models.": "Serveur {0} et ses modèles retirés.",
@@ -2381,6 +2392,8 @@ export const FR: Record<string, string> = {
 	"{0} is no longer on the server. Which model replaces it in this conversation?":
 		"{0} n’est plus sur le serveur. Quel modèle le remplace dans cette conversation ?",
 	"Remove entries from your model list?": "Retirer des entrées de votre liste de modèles ?",
+	"Keep them": "Les garder",
+	"Remove them": "Les retirer",
 	"These entries of your model list (/scoped-models) match no available model: {0}. Remove them? Keep them if a server is only switched off.":
 		"Ces entrées de votre liste de modèles (/scoped-models) ne correspondent à aucun modèle disponible : {0}. Les retirer ? Gardez-les si un serveur est seulement éteint.",
 	"Removed from your model list: {0}.": "Retirés de votre liste de modèles : {0}.",
@@ -2389,8 +2402,10 @@ export const FR: Record<string, string> = {
 	"Log out of {0}": "Se déconnecter de {0}",
 	"Log out": "Se déconnecter",
 	"Enter again logs out, Esc keeps you signed in": "Entrée à nouveau vous déconnecte, Échap vous garde connecté",
-	"A server added with /login: Prism lists the {0} model(s) it read from it. What applies to all of them is here; each model's page has its own settings.":
-		"Un serveur ajouté avec /login : Prism liste les {0} modèle(s) qu’il y a lus. Ce qui vaut pour tous est ici ; la page de chaque modèle a ses propres réglages.",
+	"A server added with /login: Prism lists the one model it read from it. What applies to the server is here; the model's page has its own settings.":
+		"Un serveur ajouté avec /login : Prism liste le seul modèle qu’il y a lu. Ce qui vaut pour le serveur est ici ; la page du modèle a ses propres réglages.",
+	"A server added with /login: Prism lists the {0} models it read from it. What applies to all of them is here; each model's page has its own settings.":
+		"Un serveur ajouté avec /login : Prism liste les {0} modèles qu’il y a lus. Ce qui vaut pour tous est ici ; la page de chaque modèle a ses propres réglages.",
 	"Signed in with /login. Its models come from Prism's catalog; each model's page has its own settings.":
 		"Connecté avec /login. Ses modèles viennent du catalogue de Prism ; la page de chaque modèle a ses propres réglages.",
 	"Enter makes the chosen model replace it; Esc leaves it (choose another with /model).":
@@ -2399,8 +2414,10 @@ export const FR: Record<string, string> = {
 	"Enter opens the server's page: update its model list or remove it.":
 		"Entrée ouvre la page du serveur : mettre à jour sa liste de modèles ou le retirer.",
 	"Enter opens the provider's page: log out of it.": "Entrée ouvre la page du fournisseur : s’en déconnecter.",
-	"server · {0} model(s)": "serveur · {0} modèle(s)",
-	"signed in · {0} model(s)": "connecté · {0} modèle(s)",
+	"server · {0} model": "serveur · {0} modèle",
+	"server · {0} models": "serveur · {0} modèles",
+	"signed in · {0} model": "connecté · {0} modèle",
+	"signed in · {0} models": "connecté · {0} modèles",
 	// fork: the removed model was the default (settings-model-page.ts), and the start's notice
 	// (default-model-fallback.ts).
 	"It was the default model for new conversations.": "C'était le modèle par défaut des nouvelles conversations.",
@@ -2506,8 +2523,10 @@ export const FR: Record<string, string> = {
 		"Active : les commandes shell de ce mode tournent dans la sandbox, où elles n'écrivent que dans le projet et les caches, ne voient ni clés ni identifiants, et ne joignent que les sites que vous autorisez. Chaque mode de permission garde son propre choix (aussi /sandbox).",
 	"Shell commands of the modes switched on below run in the sandbox.":
 		"Les commandes shell des modes activés ci-dessous tournent dans la sandbox.",
-	"Fix it as said above, then choose Check the sandbox again.":
-		"Corrigez le problème comme indiqué ci-dessus, puis choisissez Revérifier la sandbox.",
+	// A broken sandbox in the simple interface: the switch turns it off for this mode.
+	"Not working: {0}": "Ne fonctionne pas : {0}",
+	"Switching it off in this mode lets this mode's shell commands run without the sandbox; once it is fixed, choose Check the sandbox again instead.":
+		"La désactiver dans ce mode laisse les commandes shell de ce mode tourner sans la sandbox ; une fois le problème corrigé, choisissez plutôt Revérifier la sandbox.",
 	// fork: /settings > Permissions & sandbox, variables hidden from commands (secrets/extension.ts).
 	"Variables hidden from commands": "Variables cachées aux commandes",
 	"Variables that look like keys, tokens or passwords, and identity agents such as SSH_AUTH_SOCK, are removed from the agent's commands; their values are never shown. You can pass one to a given command, as GITHUB_TOKEN bash(gh *), or to every command, as SSH_AUTH_SOCK bash.":
@@ -3347,6 +3366,19 @@ export const FR: Record<string, string> = {
 	"Apply limit and pause now?": "Appliquer la limite et mettre en pause maintenant ?",
 	"No active goal.": "Aucun objectif actif.",
 	"No active goal. Use /goal <objective> to start one.": "Aucun objectif actif. Lancez-en un avec /goal <objectif>.",
+	// The goal's stop notices without a detail; with one, see "Goal paused after interruption ({0})…" in the patterns.
+	"Goal paused after interruption. Run /goal resume to continue.":
+		"Objectif en pause après une interruption. Lancez /goal resume pour continuer.",
+	"Goal stopped after provider usage limit. Run /goal resume when usage is available.":
+		"Objectif arrêté par la limite d'utilisation du fournisseur. Lancez /goal resume quand l'utilisation sera de nouveau disponible.",
+	"Goal blocked after agent error. Resolve the blocker or run /goal resume to retry.":
+		"Objectif bloqué après une erreur de l'agent. Levez le blocage ou lancez /goal resume pour réessayer.",
+	"Goal waiting after provider retries were exhausted. Send a follow-up or run /goal resume to retry.":
+		"Objectif en attente : les nouvelles tentatives auprès du fournisseur sont épuisées. Envoyez un message ou lancez /goal resume pour réessayer.",
+	"Goal blocked after agent error retries were exhausted. Resolve the blocker or run /goal resume to retry.":
+		"Objectif bloqué : les nouvelles tentatives après une erreur de l'agent sont épuisées. Levez le blocage ou lancez /goal resume pour réessayer.",
+	"Goal tools are unavailable, so the active goal was paused. Restore the tools and run /goal resume.":
+		"Les outils de l'objectif ne sont pas disponibles : l'objectif actif a été mis en pause. Rétablissez les outils puis lancez /goal resume.",
 	"The active goal changed while confirmation was open. Try again.":
 		"L'objectif actif a changé pendant la confirmation. Réessayez.",
 	"Export plan": "Exporter le plan",
@@ -3560,11 +3592,11 @@ export const FR: Record<string, string> = {
 		"Impossible d'implémenter le plan gardé : aucun modèle n'est choisi.",
 	"Plan mode disabled. Proposed plan discarded.": "Mode Plan coupé. Plan proposé abandonné.",
 	// fork
-	"Plan mode and Goal mode do not run together: clear the goal first (/goal clear).":
-		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble : effacez d'abord l'objectif (/goal clear).",
+	"Plan mode and Goal mode do not run together: pause the goal first (/goal pause).":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble : mettez d'abord l'objectif en pause (/goal pause).",
 	"Plan mode and Goal mode do not run together: leave Plan mode first (/plan exit).":
 		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble : quittez d'abord le mode Plan (/plan exit).",
-	"Leave Goal mode?": "Quitter le mode Objectif ?",
+	"Pause the goal?": "Mettre l'objectif en pause ?",
 	"Plan mode is on: wait for the current turn to end, then start the goal again.":
 		"Le mode Plan est actif : attendez la fin du tour en cours, puis relancez l'objectif.",
 	"Leave Plan mode?": "Quitter le mode Plan ?",
@@ -4803,6 +4835,34 @@ export const FR_PATTERNS: Record<string, string> = {
 	"Goal blocked: {0}": "Objectif bloqué : {0}",
 	"Goal waiting: {0}": "Objectif en attente : {0}",
 	"Goal resumed from waiting: {0}": "Objectif repris après l'attente : {0}",
+	// fork: whole notices, so "Run {0}" does not translate their last sentence alone (« … Lancer /goal resume to
+	// continue. »); the detail in parentheses is the provider's error, translated when the catalog knows it.
+	"Goal paused after interruption ({0}). Run /goal resume to continue.":
+		"Objectif en pause après une interruption ({0}). Lancez /goal resume pour continuer.",
+	"Goal stopped after provider usage limit ({0}). Run /goal resume when usage is available.":
+		"Objectif arrêté par la limite d'utilisation du fournisseur ({0}). Lancez /goal resume quand l'utilisation sera de nouveau disponible.",
+	"Goal blocked after agent error ({0}). Resolve the blocker or run /goal resume to retry.":
+		"Objectif bloqué après une erreur de l'agent ({0}). Levez le blocage ou lancez /goal resume pour réessayer.",
+	"Goal waiting after provider retries were exhausted ({0}). Send a follow-up or run /goal resume to retry.":
+		"Objectif en attente : les nouvelles tentatives auprès du fournisseur sont épuisées ({0}). Envoyez un message ou lancez /goal resume pour réessayer.",
+	"Goal blocked after agent error retries were exhausted ({0}). Resolve the blocker or run /goal resume to retry.":
+		"Objectif bloqué : les nouvelles tentatives après une erreur de l'agent sont épuisées ({0}). Levez le blocage ou lancez /goal resume pour réessayer.",
+	// fork: the old ordered goal queue's notices, whole so their sentences stay together.
+	"Ordered goal queue has been removed.": "La file d'objectifs ordonnée a été retirée.",
+	"Ordered goal queue has been removed. Use /goal edit to reprioritize the active objective instead.":
+		"La file d'objectifs ordonnée a été retirée. Utilisez plutôt /goal edit pour redéfinir les priorités de l'objectif actif.",
+	"Ordered goal queue has been removed. Start /goal <objectives> to continue with one merged objective, or use /goal clear to discard the old queue state.":
+		"La file d'objectifs ordonnée a été retirée. Lancez /goal <objectifs> pour continuer avec un seul objectif fusionné, ou /goal clear pour abandonner l'ancienne file.",
+	"Ordered goal queue has been removed. Use /goal edit to reprioritize an active objective, or start /goal <objectives> if no active goal exists.":
+		"La file d'objectifs ordonnée a été retirée. Utilisez /goal edit pour redéfinir les priorités d'un objectif actif, ou lancez /goal <objectifs> s'il n'y en a aucun.",
+	"Legacy queue state with 1 retained goal will not run automatically.":
+		"L'ancienne file, qui garde 1 objectif, ne sera pas lancée automatiquement.",
+	"Legacy queue state with {0} retained goals will not run automatically.":
+		"L'ancienne file, qui garde {0} objectifs, ne sera pas lancée automatiquement.",
+	"Use /goal edit to reprioritize an active objective, start /goal <objectives>, or use /goal clear to discard the old queue state.":
+		"Utilisez /goal edit pour redéfinir les priorités d'un objectif actif, lancez /goal <objectifs>, ou /goal clear pour abandonner l'ancienne file.",
+	'Example objective: "task b is complete; do task a next, then task c and task d."':
+		"Exemple d'objectif : « la tâche b est terminée ; fais ensuite la tâche a, puis les tâches c et d. »",
 	"Goal token budget reached: {0}": "Budget de jetons de l'objectif atteint : {0}",
 	"Goal token budget is still reached: {0}": "Le budget de jetons de l'objectif est toujours atteint : {0}",
 	"Cannot start /goal: {0}": "Impossible de lancer /goal : {0}",
@@ -4875,8 +4935,8 @@ export const FR_PATTERNS: Record<string, string> = {
 	"Plan exported to {0}. Plan mode disabled.": "Plan exporté vers {0}. Mode Plan coupé.",
 	"Plan exported to {0}.": "Plan exporté vers {0}.",
 	// fork
-	"Plan mode and Goal mode do not run together.\n\nGoal: {0}\n\nClear this goal and turn Plan mode on?":
-		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble.\n\nObjectif : {0}\n\nEffacer cet objectif et activer le mode Plan ?",
+	"Plan mode and Goal mode do not run together.\n\nGoal: {0}\n\nPause this goal and turn Plan mode on? /goal resume continues it later.":
+		"Le mode Plan et le mode Objectif ne fonctionnent pas ensemble.\n\nObjectif : {0}\n\nMettre cet objectif en pause et activer le mode Plan ? /goal resume le reprendra plus tard.",
 	"Invalid key identifier: {0}. Use Pi key identifiers like ctrl+alt+p.":
 		"Identifiant de touche invalide : {0}. Utilisez les noms de touches, comme ctrl+alt+p.",
 	"Could not save Plan mode settings; the previous value remains: {0}":
@@ -5107,6 +5167,7 @@ export const FR_PATTERNS: Record<string, string> = {
 	"labwc is not installed; install it with: {0}": "labwc n’est pas installé ; installez-le avec : {0}",
 	// fork (audit PB-22): what logoutProvider() returns, printed by `prism auth logout` (src/fork/auth-login-cli.ts).
 	"Logged out of {0}": "Déconnecté de {0}",
+	"Could not save your model list: {0}": "Impossible d’enregistrer votre liste de modèles : {0}",
 	// fork: one row per thinking level (settings-thinking-levels-page.ts).
 	"offered · sends {0}": "proposé · envoie {0}",
 	"{0} stays hidden: set the value Prism sends for it.":

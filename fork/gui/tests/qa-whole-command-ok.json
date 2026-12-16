@@ -1,0 +1,14 @@
+[
+	{"do": "log", "text": "maintainer's QA of 2026-12-13: the OK of the whole command's panel, in a tool's card, was dark on dark."},
+	{"do": "wait", "selector": "#composer[data-starting='false']", "timeout": 30000},
+	{"do": "type", "text": "call bash {\"command\": \"rm -f /tmp/prism-drive-nothing && echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"},
+	{"do": "send"},
+	{"do": "wait", "selector": ".tool[data-status='awaiting'] .dialog button", "text": "Show the whole command first", "timeout": 15000},
+	{"do": "sleep", "ms": 1000, "why": "a click just as a question appears is ignored on purpose"},
+	{"do": "click", "selector": ".tool[data-status='awaiting'] .dialog button", "text": "Show the whole command first"},
+	{"do": "wait", "selector": ".tool[data-status='awaiting'] .dialog textarea", "timeout": 15000},
+	{"do": "style", "selector": ".tool[data-status='awaiting'] .dialog .option.ghost", "property": "color", "value": "rgb(194, 194, 189)", "why": "Cancel keeps its own grey"},
+	{"do": "style", "selector": ".tool[data-status='awaiting'] .dialog .option.primary", "property": "color", "value": "rgb(240, 240, 238)", "why": "the OK in the ink of the other options, not the background's rgb(5, 5, 5)"},
+	{"do": "shot", "name": "whole-command"},
+	{"do": "quit"}
+]

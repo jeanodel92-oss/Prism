@@ -219,15 +219,16 @@ describe("fork: the start names the entries that match nothing", () => {
 	const available = [model("localai", "hy4-flash")];
 
 	it("asks once, removes on yes, keeps on no", async () => {
-		const ui = { confirm: vi.fn(async () => true), notify: vi.fn() };
+		const ui = { select: vi.fn(async () => "Remove them"), notify: vi.fn() };
 		const saved = savedFake(["localai/hy4-flash", "openai/gpt-6-astra", "localai/qwen-old"]);
 		expect(await offerStaleEntries(saved.access, available, ui as never)).toEqual([
 			"openai/gpt-6-astra",
 			"localai/qwen-old",
 		]);
-		expect(ui.confirm).toHaveBeenCalledWith(
-			"Remove entries from your model list?",
-			"These entries of your model list (/scoped-models) match no available model: openai/gpt-6-astra, localai/qwen-old. Remove them? Keep them if a server is only switched off.",
+		// the non-destructive answer comes first, the one the terminal and the window preselect.
+		expect(ui.select).toHaveBeenCalledWith(
+			"Remove entries from your model list?\nThese entries of your model list (/scoped-models) match no available model: openai/gpt-6-astra, localai/qwen-old. Remove them? Keep them if a server is only switched off.",
+			["Keep them", "Remove them"],
 		);
 		expect(saved.state.patterns).toEqual(["localai/hy4-flash"]);
 		expect(ui.notify).toHaveBeenCalledWith(
@@ -235,16 +236,27 @@ describe("fork: the start names the entries that match nothing", () => {
 			"info",
 		);
 
-		const no = { confirm: vi.fn(async () => false), notify: vi.fn() };
-		const kept = savedFake(["localai/hy4-flash", "localai/qwen-old"]);
-		expect(await offerStaleEntries(kept.access, available, no as never)).toEqual([]);
-		expect(kept.state.patterns).toEqual(["localai/hy4-flash", "localai/qwen-old"]);
-		expect(no.notify).not.toHaveBeenCalled();
+		for (const answer of ["Keep them", undefined]) {
+			const no = { select: vi.fn(async () => answer), notify: vi.fn() };
+			const kept = savedFake(["localai/hy4-flash", "localai/qwen-old"]);
+			expect(await offerStaleEntries(kept.access, available, no as never)).toEqual([]);
+			expect(kept.state.patterns).toEqual(["localai/hy4-flash", "localai/qwen-old"]);
+			expect(no.notify).not.toHaveBeenCalled();
+		}
 
-		const none = { confirm: vi.fn(), notify: vi.fn() };
+		const none = { select: vi.fn(), notify: vi.fn() };
 		await offerStaleEntries(savedFake(["localai/hy4-flash"]).access, available, none as never);
 		await offerStaleEntries(savedFake(undefined).access, available, none as never);
-		expect(none.confirm).not.toHaveBeenCalled();
+		expect(none.select).not.toHaveBeenCalled();
+	});
+
+	it("in French, keeping comes first and the French answer removes", async () => {
+		setLanguage("fr");
+		const ui = { select: vi.fn(async (_title: string, options: string[]) => options[1]), notify: vi.fn() };
+		const saved = savedFake(["localai/hy4-flash", "localai/qwen-old"]);
+		expect(await offerStaleEntries(saved.access, available, ui as never)).toEqual(["localai/qwen-old"]);
+		expect(ui.select.mock.calls[0]?.[1]).toEqual(["Les garder", "Les retirer"]);
+		expect(saved.state.patterns).toEqual(["localai/hy4-flash"]);
 	});
 
 	it("the extension asks at the first start of the process only, and never without an interface", async () => {
@@ -262,22 +274,22 @@ describe("fork: the start names the entries that match nothing", () => {
 				return handlers;
 			};
 			const handlers = load();
-			const confirm = vi.fn(async () => false);
+			const select = vi.fn(async () => undefined);
 			const ctx = (hasUI: boolean) =>
 				({
 					hasUI,
 					model: undefined,
 					modelRegistry: { getAvailable: () => available },
 					savedModels: savedFake(["openai/gpt-6-astra"]).access,
-					ui: { confirm, notify: vi.fn() },
+					ui: { select, notify: vi.fn() },
 				}) as unknown as ExtensionContext;
 			handlers.get("session_start")!({ reason: "startup" }, ctx(false));
-			expect(confirm).not.toHaveBeenCalled();
+			expect(select).not.toHaveBeenCalled();
 			handlers.get("session_start")!({ reason: "startup" }, ctx(true));
 			handlers.get("session_shutdown")!({}, ctx(true));
 			const next = load();
 			next.get("session_start")!({ reason: "new" }, ctx(true));
-			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(select).toHaveBeenCalledTimes(1);
 			next.get("session_shutdown")!({}, ctx(true));
 		} finally {
 			vi.unstubAllEnvs();
@@ -286,8 +298,8 @@ describe("fork: the start names the entries that match nothing", () => {
 	});
 });
 
-// The engine as the window runs it: no stderr warning, the question reaches the client as a confirm, and the yes
-// rewrites settings.json.
+// The engine as the window runs it: no stderr warning, the question reaches the client as a choice whose first
+// (preselected) answer keeps the entries, and "Remove them" rewrites settings.json.
 describe("fork: the start notice in the window's engine", () => {
 	const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 	const resolverUrl = pathToFileURL(join(packageDir, "src/experimental/source-resolver.ts")).href;
@@ -346,15 +358,22 @@ describe("fork: the start notice in the window's engine", () => {
 		});
 		let out = "";
 		const notices: string[] = [];
-		const asked = await new Promise<{ id: string; message: string }>((resolveAsk, reject) => {
-			const timer = setTimeout(() => reject(new Error(`no confirm; stdout: ${out.slice(-2000)}\n${err}`)), 30_000);
+		const asked = await new Promise<{ id: string; title: string; options: string[] }>((resolveAsk, reject) => {
+			const timer = setTimeout(() => reject(new Error(`no select; stdout: ${out.slice(-2000)}\n${err}`)), 30_000);
 			child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
 				out += chunk;
 				const lines = out.split("\n");
 				out = lines.pop() ?? "";
 				for (const line of lines) {
 					if (!line.startsWith("{")) continue;
-					let record: { type?: string; method?: string; id?: string; message?: string };
+					let record: {
+						type?: string;
+						method?: string;
+						id?: string;
+						message?: string;
+						title?: string;
+						options?: string[];
+					};
 					try {
 						record = JSON.parse(line);
 					} catch {
@@ -362,17 +381,18 @@ describe("fork: the start notice in the window's engine", () => {
 					}
 					if (record.type !== "extension_ui_request") continue;
 					if (record.method === "notify" && record.message) notices.push(record.message);
-					if (record.method === "confirm" && record.id && record.message) {
+					if (record.method === "select" && record.id && record.title && record.options) {
 						clearTimeout(timer);
-						resolveAsk({ id: record.id, message: record.message });
+						resolveAsk({ id: record.id, title: record.title, options: record.options });
 					}
 				}
 			});
 		});
-		expect(asked.message).toBe(
-			"These entries of your model list (/scoped-models) match no available model: openai/gpt-6-astra, gone-server/*. Remove them? Keep them if a server is only switched off.",
+		expect(asked.title).toBe(
+			"Remove entries from your model list?\nThese entries of your model list (/scoped-models) match no available model: openai/gpt-6-astra, gone-server/*. Remove them? Keep them if a server is only switched off.",
 		);
-		child.stdin.write(`${JSON.stringify({ type: "extension_ui_response", id: asked.id, confirmed: true })}\n`);
+		expect(asked.options).toEqual(["Keep them", "Remove them"]);
+		child.stdin.write(`${JSON.stringify({ type: "extension_ui_response", id: asked.id, value: "Remove them" })}\n`);
 		await vi.waitFor(
 			() => expect(JSON.parse(readFileSync(settingsPath, "utf8")).enabledModels).toEqual(["local/kept"]),
 			{ timeout: 15_000 },

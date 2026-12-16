@@ -60,7 +60,7 @@ globalThis.document = {
 
 const stub = (names) => ({ namedExports: Object.fromEntries(names.map((name) => [name, () => {}])) });
 const module = (name) => new URL(`../ui/js/${name}`, import.meta.url).href;
-mock.module(module("attachments.js"), stub(["promptWith", "sentChips", "splitFiles"]));
+mock.module(module("attachments.js"), stub(["imageElement", "promptWith", "sentChips", "splitFiles"]));
 mock.module(module("builtins.js"), stub(["builtin", "screen"]));
 mock.module(module("custom-message.js"), stub(["agentStepCount", "agentStepLines", "customText"]));
 mock.module(module("engine.js"), { namedExports: { Engine: class {} } });

@@ -16,18 +16,41 @@ import { LATEX_EXTENSIONS } from "./math-tokens.js";
 const lexer = new Marked({ gfm: true, breaks: false }).use({ extensions: LATEX_EXTENSIONS });
 
 // `mermaid` (a reply's text only): the Mermaid setting, "off", "final" or "streaming"; `final`: the reply is complete.
-export function renderMarkdown(source, { onLink, onLocalLink, mermaid, final } = {}) {
-	const root = h("div", { class: "md" });
+export function renderMarkdown(source, options = {}, stream) {
+	const root = stream?.root ?? h("div", { class: "md" });
 	let tokens;
 	try {
 		tokens = lexer.lexer(String(source ?? ""));
 	} catch {
-		root.append(h("p", { text: String(source ?? "") }));
+		if (stream) stream.keys = [];
+		root.replaceChildren(h("p", { text: String(source ?? "") }));
 		return root;
 	}
+	// Always lex the whole message: a later definition may resolve an earlier link. Keep the
+	// unchanged prefix in the document, including any pictures KaTeX or Mermaid substituted.
+	// Each key describes one rendered child, not a reference to a possibly replaced DOM node.
+	const keys = stream ? [] : undefined;
+	let kept = 0;
+	const tail = stream ? document.createDocumentFragment() : root;
 	for (const token of tokens) {
-		const node = block(token, { onLink, onLocalLink, mermaid, final });
-		if (node) root.append(node);
+		if (token.type === "space" || token.type === "def") continue;
+		const key = stream && JSON.stringify(token);
+		if (stream && kept === keys.length && key === stream.keys?.[kept]) {
+			keys.push(key);
+			kept++;
+			continue;
+		}
+		const node = block(token, options);
+		if (node) {
+			tail.append(node);
+			keys?.push(key);
+		}
+	}
+	if (stream) {
+		while (root.childElementCount > kept) root.lastElementChild.remove();
+		root.append(tail);
+		stream.root = root;
+		stream.keys = keys;
 	}
 	return root;
 }

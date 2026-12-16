@@ -386,6 +386,8 @@ export class AgentSession {
 	private _unsubscribeAgent?: () => void;
 	private _eventListeners: AgentSessionEventListener[] = [];
 	private _isAgentRunActive = false;
+	/** fork: last thinking level asked for, before clamping to a model's capabilities. */
+	private _requestedThinkingLevel: ThinkingLevel | undefined;
 	private _preparingPrompt = false;
 	/** fork: abort() came while a prompt was being prepared; it must not start. */
 	private _preparationAbortRequested = false;
@@ -2682,6 +2684,8 @@ export class AgentSession {
 	 * Persists the requested level to global defaults only when options.persist is true.
 	 */
 	setThinkingLevel(level: ThinkingLevel, options: ModelMutationOptions = {}): void {
+		// fork: the requested level, before clamping, so a model without reasoning does not erase it.
+		this._requestedThinkingLevel = level;
 		const availableLevels = this.getAvailableThinkingLevels();
 		const effectiveLevel = availableLevels.includes(level) ? level : this._clampThinkingLevel(level, availableLevels);
 
@@ -2749,7 +2753,12 @@ export class AgentSession {
 				return perModel;
 			}
 		}
-		return this.settingsManager.getDefaultThinkingLevel() ?? this.thinkingLevel ?? DEFAULT_THINKING_LEVEL;
+		return (
+			this.settingsManager.getDefaultThinkingLevel() ??
+			this._requestedThinkingLevel ??
+			this.thinkingLevel ??
+			DEFAULT_THINKING_LEVEL
+		);
 	}
 
 	private _clampThinkingLevel(level: ThinkingLevel, _availableLevels: ThinkingLevel[]): ThinkingLevel {

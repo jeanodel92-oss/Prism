@@ -97,7 +97,7 @@ describe("fork: sandbox settings that cannot be read", () => {
 	});
 
 	describe("what depends on them", () => {
-		it("leaves the sudo tool off, refuses a scheduled run and asks nothing about the home folder", () => {
+		it("leaves the sudo tool off, refuses a scheduled run and asks nothing about the home folder", async () => {
 			write(`{ "sandbox": { "sudo": true, } }`);
 			vi.stubEnv(ENV_AGENT_DIR, agentDir);
 			try {
@@ -118,7 +118,7 @@ describe("fork: sandbox settings that cannot be read", () => {
 					},
 					agentDir,
 				);
-				expect(prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir: () => {} })).toMatchObject({
+				expect(await prepareScheduledRun(["--scheduled", "nightly"], { agentDir, chdir: () => {} })).toMatchObject({
 					exit: 1,
 					message: expect.stringContaining("Prism cannot use the sandbox settings"),
 				});

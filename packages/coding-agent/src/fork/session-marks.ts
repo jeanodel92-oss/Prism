@@ -2,6 +2,7 @@
  * what the window's side menu keeps about saved sessions, shared by every window
  * and the phone through the engine: the folders' order the user dragged, the pinned sessions and the archived ones
  * (paths). One small file in the agent folder; a missing or unreadable one is empty.
+ * fork: and the pinned folders, which never move on their own.
  */
 
 import * as fs from "node:fs";
@@ -12,9 +13,10 @@ export interface SessionMarks {
 	order: string[];
 	pinned: string[];
 	archived: string[];
+	pinnedFolders: string[];
 }
 
-const KEYS = ["order", "pinned", "archived"] as const;
+const KEYS = ["order", "pinned", "archived", "pinnedFolders"] as const;
 
 function marksFile(): string {
 	return path.join(getAgentDir(), "session-marks.json");
@@ -38,6 +40,7 @@ export function readSessionMarks(): SessionMarks {
 		order: pathList(stored.order) ?? [],
 		pinned: pathList(stored.pinned) ?? [],
 		archived: pathList(stored.archived) ?? [],
+		pinnedFolders: pathList(stored.pinnedFolders) ?? [],
 	};
 }
 

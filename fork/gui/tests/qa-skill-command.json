@@ -12,6 +12,18 @@
 	{ "do": "wait", "selector": ".msg.assistant .md", "timeout": 30000, "why": "a skill turned on in /skills runs from the window" },
 	{ "do": "absent", "selector": "#toasts .toast", "text": "terminal only" },
 	{ "do": "wait", "selector": ".composer[data-busy='false']", "timeout": 30000 },
+	{ "do": "wait", "selector": "#session-title", "text": "/skill:gui-reader md", "timeout": 3000, "why": "the title is the command as typed, not the skill's expanded text" },
+	{ "do": "absent", "selector": "#session-title", "text": "<skill" },
 	{ "do": "shot", "name": "skill-command" },
+	{ "do": "key", "selector": "#input", "key": "ArrowUp" },
+	{ "do": "wait", "selector": "#input", "text": "/skill:gui-reader md", "timeout": 3000, "why": "the composer's history keeps the command as typed" },
+	{ "do": "absent", "selector": "#input", "text": "<skill" },
+	{ "do": "type", "text": "" },
+	{ "do": "click", "selector": "#new-session", "sidebar": true },
+	{ "do": "wait", "selector": ".composer[data-starting='false']", "timeout": 30000 },
+	{ "do": "click", "selector": "#session-groups li.open:not(.current) .close", "sidebar": true },
+	{ "do": "wait", "selector": "#session-groups li.past .label", "text": "/skill:gui-reader md", "sidebar": true, "timeout": 10000, "why": "a saved conversation's title is the command as typed (the engine's session list)" },
+	{ "do": "absent", "selector": "#session-groups li.past .label", "text": "<skill" },
+	{ "do": "shot", "name": "skill-command-saved" },
 	{ "do": "quit" }
 ]

@@ -14,7 +14,7 @@ import {
 	ToolExecutionComponent,
 	UserMessageComponent,
 } from "../src/modes/interactive/components/index.ts";
-import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { getMarkdownTheme, initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { createInMemoryModelRegistry, getModelRuntime } from "./model-runtime-test-utils.ts";
 import { createTestResourceLoader } from "./utilities.ts";
 
@@ -124,6 +124,42 @@ describe("fork: hooked transcript renders are cached", () => {
 		message.setHideThinkingBlock(true);
 		message.render(40);
 		expect(calls.assistant).toBe(4);
+	});
+
+	it("reuses streamed code but reflows after padding, width, invalidation and finalization", () => {
+		let highlights = 0;
+		const message = new AssistantMessageComponent(undefined, false, {
+			...getMarkdownTheme(),
+			highlightCode: (code) => {
+				highlights++;
+				return [code];
+			},
+		});
+		const source = "```ts\nconst answer = 42;\n```\n\n";
+		message.updateContent(assistant(`${source}first`), true);
+		message.render(60);
+		message.updateContent(assistant(`${source}first and second`), true);
+		expect(message.render(60).join("\n")).toContain("first and second");
+		expect(highlights).toBe(1);
+		message.render(32);
+		message.setOutputPad(2);
+		message.render(32);
+		message.invalidate();
+		message.render(32);
+		message.updateContent(assistant(`${source}final`), false);
+		message.render(32);
+		expect(highlights).toBe(5);
+	});
+
+	it("matches a fresh render at every fragment, including late link definitions and changing fences", () => {
+		const message = new AssistantMessageComponent();
+		const text = "# A\n\n[doc][id]\n\n- one\n- two\n\n```ts\nlet a = 1;\n```\n\n[id]: https://example.org\n";
+		for (let i = 1; i <= text.length; i++) {
+			const next = assistant(text.slice(0, i));
+			next.content.unshift({ type: "thinking", thinking: "Read **this** first" });
+			message.updateContent(next, true);
+			expect(message.render(40)).toEqual(new AssistantMessageComponent(next).render(40));
+		}
 	});
 
 	it("decorates a running tool on every frame, a finished one once until it changes", () => {
