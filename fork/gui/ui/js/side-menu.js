@@ -300,7 +300,7 @@ export class SideMenu {
 					h(
 						"button",
 						{ type: "button", class: "session-link result", dataset: { task: task.id }, title: task.cwd, onclick: () => this.#openSchedule({ task: task.id }) },
-						h("span", { class: "label", text: task.id }),
+						h("span", { class: "label", text: task.form?.title || task.id }),
 						h("span", { class: "meta", text: task.active ? task.when : `${task.when} · ${state.labels.paused}` }),
 						h("span", { class: "excerpt", text: task.prompt }),
 					),

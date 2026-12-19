@@ -161,7 +161,7 @@ describe("fork: the GUI's engine contract through the real CLI", () => {
 
 	it("asks before a write, ties the question to its call, and runs the tool only once allowed", async () => {
 		const dirs = workspace();
-		const engine = startEngine(dirs, ["--no-session"]);
+		const engine = startEngine(dirs);
 		await engine.request({
 			type: "prompt",
 			message: `call write ${JSON.stringify({ path: "denied.txt", content: "x" })}`,
@@ -182,6 +182,8 @@ describe("fork: the GUI's engine contract through the real CLI", () => {
 		expect(denied.isError).toBe(true);
 		expect(existsSync(join(dirs.cwd, "denied.txt"))).toBe(false);
 		await engine.waitFor((record) => record.type === "agent_settled");
+		writeFileSync(join(dirs.cwd, "denied.txt"), "user data");
+		expect((await engine.request({ type: "checkpoints_get" })).data).toEqual({ turns: [] });
 
 		await engine.request({
 			type: "prompt",
@@ -198,11 +200,20 @@ describe("fork: the GUI's engine contract through the real CLI", () => {
 		);
 		expect(allowed.isError).toBe(false);
 		expect(readFileSync(join(dirs.cwd, "allowed.txt"), "utf8")).toBe("y");
+		await engine.waitFor(settledAfter(engine, 1));
+		const { turns } = (await engine.request({ type: "checkpoints_get" })).data as { turns: { turn: number }[] };
+		expect(turns).toHaveLength(1);
+		const { turn } = turns[0];
+		const preview = await engine.request({ type: "checkpoints_preview", turn });
+		const { revision } = preview.data as { revision: string };
+		expect((await engine.request({ type: "checkpoints_restore", turn, revision })).success).toBe(true);
+		expect(existsSync(join(dirs.cwd, "allowed.txt"))).toBe(false);
+		expect(readFileSync(join(dirs.cwd, "denied.txt"), "utf8")).toBe("user data");
 	}, 60_000);
 
 	it("an interruption closes the pending question and the tool never runs", async () => {
 		const dirs = workspace();
-		const engine = startEngine(dirs, ["--no-session"]);
+		const engine = startEngine(dirs);
 		await engine.request({
 			type: "prompt",
 			message: `call write ${JSON.stringify({ path: "never.txt", content: "x" })}`,
@@ -218,6 +229,7 @@ describe("fork: the GUI's engine contract through the real CLI", () => {
 		const state = await engine.request({ type: "get_state" });
 		expect((state.data as { isStreaming: boolean }).isStreaming).toBe(false);
 		expect(existsSync(join(dirs.cwd, "never.txt"))).toBe(false);
+		expect((await engine.request({ type: "checkpoints_get" })).data).toEqual({ turns: [] });
 	}, 60_000);
 
 	it("keeps the session's identity across a closed client and a killed engine", async () => {

@@ -765,9 +765,8 @@ export class AgentSession {
 				});
 			},
 			emit: async (nestedEvent) => {
-				// fork: a nested tool's progress, masked as in _handleAgentEvent.
-				const event =
-					nestedEvent.type === "tool_execution_update" ? maskValue(nestedEvent, knownSecrets()) : nestedEvent;
+				// fork: scripts can assemble a known key after the prompt was masked. Keep the tool's input intact.
+				const event = maskValue(nestedEvent, knownSecrets());
 				await this._extensionRunner.emit(event);
 				this._emit(event);
 			},
@@ -1122,7 +1121,8 @@ export class AgentSession {
 			if (event.type === "message_start" && event.message.role === "toolResult") {
 				const message = event.message;
 				const summary = this._nestedToolCalls.takeRecord(message.toolCallId);
-				if (summary?.calls) message.nestedCalls = summary.calls;
+				// fork: the recorder kept the original arguments, even for denied calls.
+				if (summary?.calls) message.nestedCalls = maskValue(summary.calls, knownSecrets());
 				if (summary?.usage) {
 					message.usage = message.usage ? combineUsage(message.usage, summary.usage) : summary.usage;
 				}

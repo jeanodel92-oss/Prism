@@ -16,7 +16,7 @@
 	"packages/coding-agent/src/core/agent-session-services.ts": 1,
 	"packages/coding-agent/src/core/agent-session.ts": 3,
 	"packages/coding-agent/src/core/extensions/loader.ts": 1,
-	"packages/coding-agent/src/core/extensions/runner.ts": 3,
+	"packages/coding-agent/src/core/extensions/runner.ts": 4,
 	"packages/coding-agent/src/core/package-manager.ts": 4,
 	"packages/coding-agent/src/core/prompt-templates.ts": 4,
 	"packages/coding-agent/src/core/resource-loader.ts": 4,

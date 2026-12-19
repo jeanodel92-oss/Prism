@@ -14,7 +14,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** The value at `key` of the global settings.json; undefined when missing or when the file does not parse. */
 export function readGlobalSetting(key: string, agentDir = getAgentDir()): unknown {
 	try {
-		const settings: unknown = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+		const raw = readFileSync(join(agentDir, "settings.json"), "utf8").replace(/^\uFEFF/, "");
+		const settings: unknown = JSON.parse(raw);
 		return isObject(settings) ? settings[key] : undefined;
 	} catch {
 		return undefined;
@@ -27,7 +28,7 @@ export function readGlobalSetting(key: string, agentDir = getAgentDir()): unknow
  */
 export function saveGlobalSetting(path: readonly string[], value: unknown, agentDir = getAgentDir()): void {
 	new FileSettingsStorage(agentDir, agentDir).withLock("global", (current) => {
-		const settings: Record<string, unknown> = current ? JSON.parse(current) : {};
+		const settings: Record<string, unknown> = current ? JSON.parse(current.replace(/^\uFEFF/, "")) : {};
 		let node = settings;
 		for (const key of path.slice(0, -1)) {
 			const next = node[key];
@@ -50,7 +51,7 @@ export function claimGlobalFlag(key: string, agentDir = getAgentDir()): boolean 
 	let claimed = false;
 	new FileSettingsStorage(agentDir, agentDir).withLock("global", (current) => {
 		claimed = false;
-		const settings: Record<string, unknown> = current ? JSON.parse(current) : {};
+		const settings: Record<string, unknown> = current ? JSON.parse(current.replace(/^\uFEFF/, "")) : {};
 		if (settings[key] === true) return undefined;
 		settings[key] = true;
 		claimed = true;

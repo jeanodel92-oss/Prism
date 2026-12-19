@@ -402,7 +402,10 @@ const SYMLINK = 0o120000;
 
 function createTracker(first: ExtensionContext): CommandChangeTracker {
 	let cwd = first.cwd;
-	let base = checkpointDir(first.sessionManager) ?? join(getAgentDir(), "checkpoints", `command-${randomUUID()}`);
+	let checkpointsRoot = join(getAgentDir(), "checkpoints");
+	let fallbackBase = false;
+	let base = checkpointDir(first.sessionManager) ?? join(checkpointsRoot, `command-${randomUUID()}`);
+	fallbackBase = checkpointDir(first.sessionManager) === undefined;
 	let gitDir = join(base, "command-git");
 	let lockFile = join(base, "command-git.lock");
 	let releaseLock: (() => void) | undefined;
@@ -452,10 +455,26 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 			: undefined;
 	};
 
-	const resetPrivate = (found: Repo) => {
-		mkdirSync(base, { recursive: true, mode: 0o700 });
-		activeGitDirs.add(gitDir);
-		releaseLock ??= takeProcessLock(lockFile);
+	const resetPrivate = (found: Repo): boolean => {
+		if (!releaseLock) {
+			mkdirSync(base, { recursive: true, mode: 0o700 });
+			let acquired = takeProcessLock(lockFile);
+			if (!acquired) {
+				const fallback = join(checkpointsRoot, `command-${randomUUID()}`);
+				mkdirSync(fallback, { recursive: true, mode: 0o700 });
+				const fallbackLock = join(fallback, "command-git.lock");
+				acquired = takeProcessLock(fallbackLock);
+				if (acquired) {
+					base = fallback;
+					gitDir = join(fallback, "command-git");
+					lockFile = fallbackLock;
+					fallbackBase = true;
+				}
+			}
+			if (!acquired) return false;
+			releaseLock = acquired;
+			activeGitDirs.add(gitDir);
+		}
 		rmSync(gitDir, { recursive: true, force: true });
 		mkdirSync(privateObjects(), { recursive: true, mode: 0o700 });
 		hashed = 0;
@@ -466,6 +485,7 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 		} catch {
 			// No index yet (no commit, nothing added): Git starts from an empty one.
 		}
+		return true;
 	};
 
 	async function findRepo(ctx: ExtensionContext): Promise<void> {
@@ -509,8 +529,8 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 					return;
 				}
 			}
-			await exclusive(async () => resetPrivate(found));
-			repo = found;
+			const locked = await exclusive(async () => resetPrivate(found));
+			repo = locked ? found : null;
 		} catch {
 			repo = null;
 		}
@@ -682,11 +702,39 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 				else changes.push({ ...change, before: { oid: record.oldOid, mode: record.oldMode & 0o777 } });
 			}
 		}
-		// Files too large to hash: changed when their size or time did.
+		// Files too large to hash: created when absent before (neither in before.skipped nor in before.tree),
+		// otherwise changed when their size or time did.
+		const newLarge: string[] = [];
+		for (const rel of after.skipped.keys()) {
+			if (!seen.has(rel) && !before.skipped.has(rel)) newLarge.push(rel);
+		}
+		const existedInBeforeTree = new Set<string>();
+		if (newLarge.length > 0) {
+			const git = gitFor(found.top);
+			if (git) {
+				try {
+					const out = (
+						await exclusive(() =>
+							runGit(
+								git,
+								["ls-tree", "-r", "--name-only", "-z", before.tree, "--", ...newLarge],
+								found.top,
+								envFor(found),
+							),
+						)
+					).toString("utf8");
+					for (const name of out.split("\0")) if (name.length > 0) existedInBeforeTree.add(name);
+				} catch {
+					// If ls-tree fails, fall back conservatively to treating as changed.
+					for (const rel of newLarge) existedInBeforeTree.add(rel);
+				}
+			}
+		}
 		for (const [rel, stamp] of after.skipped) {
 			if (seen.has(rel) || before.skipped.get(rel) === stamp) continue;
 			seen.add(rel);
-			changes.push({ ...toChange(found, rel, "changed"), unrestorable: tooLarge });
+			const kind: ChangeKind = before.skipped.has(rel) || existedInBeforeTree.has(rel) ? "changed" : "created";
+			changes.push({ ...toChange(found, rel, kind), unrestorable: tooLarge });
 		}
 		for (const rel of before.skipped.keys()) {
 			if (seen.has(rel) || after.skipped.has(rel)) continue;
@@ -702,10 +750,12 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 			// Both modules start the session: one search, one warm-up.
 			if (found) return;
 			cwd = ctx.cwd;
-			base = checkpointDir(ctx.sessionManager) ?? base;
+			checkpointsRoot = join(getAgentDir(), "checkpoints");
+			const sessionDir = checkpointDir(ctx.sessionManager);
+			base = sessionDir ?? join(checkpointsRoot, `command-${randomUUID()}`);
+			fallbackBase = sessionDir === undefined;
 			gitDir = join(base, "command-git");
 			lockFile = join(base, "command-git.lock");
-			activeGitDirs.add(gitDir);
 			pruneOrphanCommandGit();
 			enabled = commandChangesEnabled();
 			stopped = undefined;
@@ -830,16 +880,27 @@ function createTracker(first: ExtensionContext): CommandChangeTracker {
 			afters.clear();
 			if (section && settingsSections().includes(section)) setSettingsSection("command-changes", undefined);
 			const dir = gitDir;
+			const dirBase = base;
+			const isFallback = fallbackBase;
 			const release = releaseLock;
 			releaseLock = undefined;
 			repo = undefined;
 			// After the Git commands still running, before the next session's first one.
+			// Only the lock holder may remove the private Git folder.
+			if (!release) return;
 			void exclusive(async () => {
 				try {
 					rmSync(dir, { recursive: true, force: true });
 				} finally {
 					activeGitDirs.delete(dir);
-					release?.();
+					release();
+					if (isFallback) {
+						try {
+							rmdirSync(dirBase);
+						} catch {
+							// Not empty or already gone.
+						}
+					}
 				}
 			});
 		},

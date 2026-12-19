@@ -1,6 +1,6 @@
 /**
  * scheduled tasks. A task is a prompt, a folder, a
- * systemd calendar expression and a permission scope fixed when the user created it. A systemd user timer starts
+ * systemd calendar expression and a permission scope confirmed by the user. A systemd user timer starts
  * `prism --scheduled <id>`; there is no Prism daemon. The run has nobody to ask: what the scope covers passes,
  * everything else is refused and reported (permissions.ts). Only `/schedule`, after the user's confirmation,
  * writes the units; never a model's tool call, and never `loginctl enable-linger`.
@@ -24,9 +24,14 @@ import { within } from "./path-within.ts";
 import { takeProcessLock } from "./process-lock.ts";
 import { realPath } from "./real-path.ts";
 import { buildLayout, readSandboxSettings, sandboxSettingsProblem } from "./sandbox/layout.ts";
+import { writeFileAtomicSync } from "./secrets/atomic-write.ts";
 import type { ScopeOperation } from "./task-scope.ts";
 
 export const SCHEDULED_FLAG = "scheduled";
+
+// Browser actions use Prism's own tabs. Navigation still goes through the network gate.
+export const scheduledCall =
+	/^(?:browser (?:tabs|open|navigate|snapshot|screenshot|scroll|wait|close)|(?:bash|background|write|edit) [^\s\p{C}][^\p{C}\p{Zl}\p{Zp}]*)$/u;
 
 const operationSchema = Type.Object(
 	{
@@ -42,10 +47,12 @@ const taskSchema = Type.Object(
 	{
 		version: Type.Literal(1),
 		id: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,39}$" }),
+		title: Type.Optional(Type.String()),
 		prompt: Type.String({ minLength: 1 }),
 		cwd: Type.String({ minLength: 1 }),
 		onCalendar: Type.String({ minLength: 1 }),
 		operations: Type.Array(operationSchema),
+		calls: Type.Optional(Type.Array(Type.String())),
 		budget: Type.Object(
 			{
 				minutes: Type.Integer({ minimum: 1, maximum: 24 * 60 }),
@@ -64,6 +71,7 @@ export interface ScheduledTask {
 	version: 1;
 	/** Lower case letters, digits and dashes: it names the systemd units. */
 	id: string;
+	title?: string;
 	prompt: string;
 	/** The project folder the run starts in. */
 	cwd: string;
@@ -71,6 +79,8 @@ export interface ScheduledTask {
 	onCalendar: string;
 	/** The fixed scope: what runs without a question. Nothing else runs. */
 	operations: ScopeOperation[];
+	/** Literal shell commands, file targets or individual browser actions. */
+	calls?: string[];
 	/** Mandatory limits of each run. */
 	budget: { minutes: number; tools: number };
 	/** `provider/id`; the default model when absent. */
@@ -86,6 +96,8 @@ export interface RunRecord {
 	outcome: "started" | "finished" | "failed" | "missed" | "skipped-running" | "refused";
 	/** In English; translated when shown. */
 	detail?: string;
+	/** Refused calls eligible for a future run, never replayed from the log. */
+	denied?: string[];
 	/** The run's session file: its conversation stays there, out of the system journal. */
 	session?: string;
 }
@@ -337,8 +349,19 @@ export interface PrismLauncher {
 	packageDir(): string;
 }
 
+// The curl installer prunes old versions. Follow current only when it points at this very release.
+export function scheduledInvocation(id: string, node = process.execPath): { command: string; args: string[] } {
+	const args = [`--${SCHEDULED_FLAG}`, id];
+	const layout = /^(.*)\/versions\/[^/]+\/node\/bin\/node$/.exec(node);
+	if (!layout) return getPiInvocation(args);
+	const current = join(layout[1], "current");
+	const command = join(current, "prism");
+	if (existsSync(command) && realPath(join(current, "node/bin/node")) === node) return { command, args };
+	return getPiInvocation(args);
+}
+
 export const realLauncher: PrismLauncher = {
-	invocation: (id) => getPiInvocation([`--${SCHEDULED_FLAG}`, id]),
+	invocation: scheduledInvocation,
 	packageDir: getPackageDir,
 };
 
@@ -399,12 +422,53 @@ export async function installTask(
 	systemd: SystemdUser,
 	agentDir?: string,
 	launcher: PrismLauncher = realLauncher,
+	previous?: ScheduledTask,
 ): Promise<void> {
 	const unsafe = unsafeLauncher(launcher, task.cwd);
 	if (unsafe) throw new Error(unsafe);
 	const dir = systemd.unitDir();
 	const { service, timer } = scheduledUnits(task, launcher.invocation(task.id));
 	mkdirSync(dir, { recursive: true });
+	if (previous) {
+		if (!parseScheduledTask(task) || previous.id !== task.id) throw new Error("Invalid scheduled task.");
+		const release = takeProcessLock(lockFile(task.id, agentDir));
+		if (!release) throw new Error(t("This task is running or being edited. Try again later."));
+		try {
+			const enabled = await taskEnabled(task.id, systemd);
+			if (enabled === undefined) throw new Error(t("Cannot determine whether the timer is paused."));
+			if (JSON.stringify(readScheduledTask(task.id, agentDir)) !== JSON.stringify(previous))
+				throw new Error(t("The task changed. Reopen it before editing."));
+			const timerName = unitName(task.id, "timer");
+			const changes = [
+				[join(dir, unitName(task.id, "service")), service],
+				[join(dir, timerName), timer],
+				[taskFile(task.id, agentDir), `${JSON.stringify(task, null, 2)}\n`],
+			] as const;
+			const originals = changes.map(([path]) => readFileSync(path));
+			const reload = async () => {
+				await systemctlOrThrow(systemd, ["daemon-reload"]);
+				if (enabled) await systemctlOrThrow(systemd, ["restart", timerName]);
+			};
+			let written = 0;
+			try {
+				for (const [path, text] of changes) {
+					writeFileAtomicSync(path, text);
+					written++;
+				}
+				await reload();
+			} catch (error) {
+				while (written > 0) {
+					written--;
+					writeFileAtomicSync(changes[written][0], originals[written]);
+				}
+				await reload();
+				throw error;
+			}
+		} finally {
+			release();
+		}
+		return;
+	}
 	const written: string[] = [];
 	let enabling = false;
 	// Taken before anything else: a name another task holds is refused with nothing written or removed, and once
@@ -474,21 +538,22 @@ export async function removeTask(id: string, systemd: SystemdUser, agentDir?: st
 // ---------------------------------------------------------------------------
 
 /** The scheduled run this process carries out, once prepareScheduledRun let it start. */
-let current: { id: string; agentDir?: string; refused?: string; session?: string } | undefined;
+let current: { id: string; agentDir?: string; refused: Set<string>; denied: Set<string>; session?: string } | undefined;
 
 /** The id of the scheduled run this process carries out: notifications and proposals stay quiet in it. */
 export const scheduledRun = (): string | undefined => current?.id;
 
 /** permissions.ts: where the run's session is, and what its scope refused. */
-export function noteScheduledRun(note: { refused?: string; session?: string }): void {
+export function noteScheduledRun(note: { refused?: string; denied?: string; session?: string }): void {
 	if (!current) return;
-	if (note.refused) current.refused = note.refused;
+	if (note.refused) current.refused.add(note.refused);
+	if (note.denied) current.denied.add(note.denied);
 	if (note.session) current.session = note.session;
 }
 
 /** Records the end of the run at process exit; `exitHook: false` leaves the call to the caller (tests). */
 export function beginScheduledRun(id: string, agentDir?: string, exitHook = true): void {
-	current = { id, agentDir };
+	current = { id, agentDir, refused: new Set(), denied: new Set() };
 	if (exitHook) process.once("exit", (code) => endScheduledRun(code));
 }
 
@@ -503,7 +568,7 @@ export function endScheduledRun(code: number, notify: (title: string, body: stri
 	const failed = code !== 0;
 	const detail = [
 		failed ? `exit code ${code}; journalctl --user -u ${unitName(run.id, "service")} shows the error` : undefined,
-		run.refused,
+		...run.refused,
 	]
 		.filter(Boolean)
 		.join("\n");
@@ -513,11 +578,12 @@ export function endScheduledRun(code: number, notify: (title: string, body: stri
 			at: new Date().toISOString(),
 			outcome: failed ? "failed" : "finished",
 			detail: detail || "nothing refused",
+			...(run.denied.size ? { denied: [...run.denied] } : {}),
 			...(run.session ? { session: run.session } : {}),
 		},
 		run.agentDir,
 	);
-	if (!failed && !run.refused) return;
+	if (!failed && !run.refused.size) return;
 	const setting = readGlobalSetting("desktopNotifications");
 	if (typeof setting === "object" && setting !== null && (setting as { enabled?: unknown }).enabled === false) return;
 	notify(
@@ -594,6 +660,9 @@ export async function prepareScheduledRun(
 		recordRun(id, { at: now.toISOString(), outcome: "skipped-running" }, options.agentDir);
 		return { exit: 0, message: `Scheduled task ${id}: the previous run is still going; this one is skipped.` };
 	}
+	// An edit may have completed while systemd-analyze was checking the calendar.
+	if (JSON.stringify(readScheduledTask(id, options.agentDir)) !== JSON.stringify(task))
+		return refuse("Task changed while starting. Skipped this run.");
 	recordRun(id, { at: now.toISOString(), outcome: "started" }, options.agentDir);
 	beginScheduledRun(id, options.agentDir);
 	(options.chdir ?? process.chdir)(task.cwd);

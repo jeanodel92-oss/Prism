@@ -5,6 +5,25 @@ site show these notes. Earlier versions (before 1.0.0-fork.12) were private prev
 
 ## [Unreleased]
 
+## [1.0.0-fork.13.3] - 2026-12-19
+
+### Added
+- Edit a scheduled task in `/schedule` or ask the agent to propose changes. Review refused calls and approve individual actions, such as listing the task’s browser tabs, for future runs.
+
+### Fixed
+- Scheduled tasks keep their permissions through automatic retries. Search provider refusals appear in the run log. Save existing tasks once after updating so their timers follow the current installation.
+- You can type slash commands and open `/login` or `/onboarding` in the window before connecting a model.
+- Package managers such as DNF can now read your confirmation when you install optional dependencies through the curl installer.
+- Chat Completions errors now hide API keys and authorization tokens echoed by the server.
+- If you deny a write or interrupt the approval prompt, `/undo` now leaves files you later create at that path alone.
+- Codemode now hides known keys in nested tool events and call history, including denied calls.
+- RPC and JSON events now hide known keys when you paste them into a message again.
+- Sandboxed commands can make more than 16 sequential service-status checks (`systemctl`) in a single command while keeping the limit of 16 simultaneous connections.
+- Closing a second Prism instance opened on the same conversation no longer interrupts file tracking in the first instance.
+- Creating or removing a symbolic link in a shell command is now attributed to the link itself in `/files` rather than its target, and newly created files above the 8 MB snapshot limit are listed as created rather than changed.
+- Turning off command file tracking in `settings.json` now works even when the file starts with a UTF-8 BOM.
+- Network refusal notes from one command no longer leak into later commands that reuse the same tool call id.
+
 ## [1.0.0-fork.13.2] - 2026-12-15
 
 ### Changed

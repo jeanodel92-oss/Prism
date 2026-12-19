@@ -934,6 +934,76 @@ describe("fork: the system's services from the sandbox", () => {
 			expect(replies.get(2)?.type).toBe(2);
 			expect(seen).toEqual(["Hello", "GetNameOwner", "LoadUnit"]);
 		});
+
+		it("releases bus connections after EOF so 22 sequential reads succeed while 17 simultaneous ones stay capped", async () => {
+			// 22 sequential completed reads must each release their bus slot once the client ends and no replies remain.
+			for (let i = 0; i < 22; i++) {
+				const replies = await session([propertyCall("Get", "ActiveState", 2, `${SYSTEMD}.Unit`)]);
+				expect(replies.get(2)?.type, `sequential read #${i + 1}`).toBe(2);
+			}
+
+			// Half-closing right after sending a call still delivers the pending reply before releasing.
+			const halfClosed = await new Promise<Map<number, { type: number; text: string }>>((done, fail) => {
+				const replies = new Map<number, { type: number; text: string }>();
+				const [socket, relay] = duplexPair();
+				streams.push(socket, relay);
+				void serveDbus(relay, Buffer.alloc(0), network as CommandNetwork, busPath);
+				let buffered = Buffer.alloc(0);
+				let sentCall = false;
+				socket.on("error", fail);
+				socket.write("\0AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n");
+				socket.write(call(BUS, "/org/freedesktop/DBus", BUS, "Hello", 1));
+				socket.on("data", (chunk: Buffer) => {
+					buffered = Buffer.concat([buffered, chunk]);
+					for (;;) {
+						if (buffered.indexOf("OK ") === 0) {
+							buffered = buffered.subarray(buffered.indexOf("\r\n") + 2);
+							continue;
+						}
+						if (buffered.toString("latin1", 0, 6) === "DATA\r\n") {
+							buffered = buffered.subarray(6);
+							continue;
+						}
+						const message = parseHeader(buffered);
+						if (!message || typeof message === "string" || buffered.length < message.length) return;
+						replies.set(message.replySerial ?? 0, { type: message.type, text: "" });
+						buffered = buffered.subarray(message.length);
+						if (message.replySerial === 1 && !sentCall) {
+							sentCall = true;
+							socket.write(propertyCall("Get", "ActiveState", 2, `${SYSTEMD}.Unit`));
+							socket.end();
+						}
+					}
+				});
+				socket.on("end", () => done(replies));
+			});
+			expect(halfClosed.get(2)?.type).toBe(2);
+
+			// 16 truly simultaneous open connections are allowed; a 17th open at the same time is refused.
+			const open: Duplex[] = [];
+			try {
+				for (let i = 0; i < 16; i++) {
+					const [socket, relay] = duplexPair();
+					open.push(socket, relay);
+					streams.push(socket, relay);
+					void serveDbus(relay, Buffer.alloc(0), network as CommandNetwork, busPath);
+					await new Promise<void>((resolve) => {
+						let buf = "";
+						socket.on("data", (chunk: Buffer) => {
+							buf += chunk.toString("latin1");
+							if (buf.includes("OK ")) resolve();
+						});
+						socket.write("\0AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n");
+						socket.write(call(BUS, "/org/freedesktop/DBus", BUS, "Hello", 1));
+					});
+				}
+				const extra = await session([propertyCall("Get", "ActiveState", 2, `${SYSTEMD}.Unit`)]);
+				expect(extra.get(2)?.type).toBe(3);
+				expect(extra.get(2)?.text).toContain("more than 16 D-Bus connections");
+			} finally {
+				for (const s of open) s.destroy();
+			}
+		});
 	});
 
 	// fork: a bus that hangs up or stays silent while Prism negotiates its own

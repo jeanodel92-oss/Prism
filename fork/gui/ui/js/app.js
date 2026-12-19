@@ -94,6 +94,9 @@ function savePrefs(prefs) {
 	}
 }
 
+const modelReady = (view) => Boolean(view?.state?.model && view.models.length);
+const canSubmit = (view, text) => modelReady(view) || /^\/\S/.test(text.trim());
+
 class App {
 	constructor() {
 		this.sessions = [];
@@ -1194,6 +1197,10 @@ class App {
 			else if (this.info?.remote && view.bash && !fromKey) await view.abortBash().catch((error) => this.toast(String(error?.message ?? error), "error"));
 			return;
 		}
+		if (!canSubmit(view, text)) {
+			this.toast(t("noModelBody"), "warning");
+			return;
+		}
 		// The engine answers a command (or a ! command) only once it has run, which for a view is when it
 		// closes: the composer empties now, as the terminal's editor does, and gets the text back if it was
 		// not run. A command takes no attachments: they wait for the next message.
@@ -1536,7 +1543,7 @@ class App {
 		const ready = Boolean(view?.engine.alive && state);
 		// Without any configured model the engine still reports a placeholder ("unknown"): the list of
 		// available models is what tells whether one can be used.
-		const hasModel = Boolean(state?.model) && (view?.models.length ?? 0) > 0;
+		const hasModel = modelReady(view);
 		const empty = !view || view.el.childElementCount === 0;
 		// The engine of this view is still starting (spawn, then its opening requests).
 		const starting = Boolean(view && !view.error && !view.exit && !view.ready);
@@ -1728,7 +1735,7 @@ class App {
 
 		// Model and reasoning: what the turn will use, each a button that opens its picker.
 		const models = view?.models ?? [];
-		const model = state?.model;
+		const model = hasModel ? state.model : undefined;
 		$("model-label").textContent = model ? model.name || model.id : t("noModel");
 		$("model-meta").textContent = model ? model.provider : "";
 		const modelButton = $("model-button");
@@ -1773,8 +1780,7 @@ class App {
 		const input = $("input");
 		const send = $("send");
 		// While the engine starts, the composer already accepts text; sending waits for the engine.
-		const canType = ready && hasModel;
-		input.disabled = !canType && !starting;
+		input.disabled = !ready && !starting;
 		// Audit of 2026-11-23, UX-01: the window opened with the keyboard nowhere; the composer takes it once it can,
 		// unless the user put it somewhere meanwhile.
 		if (this.focusPending && view) {
@@ -1801,9 +1807,9 @@ class App {
 		const stopMode = Boolean(view?.streaming || stopsBash) && nothingToSend;
 		send.textContent = stopMode ? (view.stopping && !stopsBash ? t("stopping") : t("stop")) : t("send");
 		send.classList.toggle("primary", !stopMode);
-		send.disabled = !canType || (stopMode ? Boolean(view.stopping && !stopsBash) : nothingToSend);
+		send.disabled = !ready || (stopMode ? Boolean(view.stopping && !stopsBash) : nothingToSend || !canSubmit(view, input.value));
 		const attach = $("attach-button");
-		attach.disabled = !canType;
+		attach.disabled = !ready || !hasModel;
 		attach.title = t("attachHelp");
 		attach.setAttribute("aria-label", t("attach"));
 		const chips = $("attachments");
@@ -2250,6 +2256,9 @@ class App {
 		$("toggle-sidebar").addEventListener("click", () => this.sideMenu.fold(!this.sideMenu.shown));
 		$("session-title").addEventListener("click", () => this.editTitle());
 		$("model-button").addEventListener("click", () => this.#openPicker("model"));
+		for (const button of $("empty-model").querySelectorAll("[data-command]")) {
+			button.addEventListener("click", () => this.active?.prompt(`/${button.dataset.command}`).catch((error) => this.toast(error.message, "error")));
+		}
 		$("thinking-button").addEventListener("click", () => this.#openPicker("thinking"));
 		for (const [id, key] of [
 			["pref-theme", "theme"],

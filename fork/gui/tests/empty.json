@@ -1,10 +1,21 @@
 [
 	{ "do": "wait", "selector": "#empty-model", "timeout": 30000 },
+	{ "do": "wait", "selector": "#input:enabled" },
 	{ "do": "shot", "name": "e1-no-model" },
 	{ "do": "type", "text": "bonjour" },
 	{ "do": "send" },
 	{ "do": "sleep", "ms": 1500 },
 	{ "do": "absent", "selector": ".msg.user" },
 	{ "do": "shot", "name": "e2-send-without-model" },
+	{ "do": "wait", "selector": "#send:disabled" },
+	{ "do": "type", "text": "/login" },
+	{ "do": "click", "selector": "#send:enabled" },
+	{ "do": "wait", "selector": ".panel.native-command .panel-title", "text": "How would you like to connect?" },
+	{ "do": "key", "selector": ".native-menu", "key": "Escape" },
+	{ "do": "wait", "selector": ".panel.native-command", "gone": true },
+	{ "do": "type", "text": "/onboarding" },
+	{ "do": "send" },
+	{ "do": "wait", "selector": ".panel.native-command .panel-title", "text": "Language" },
+	{ "do": "absent", "selector": ".msg.user" },
 	{ "do": "quit" }
 ]

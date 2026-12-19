@@ -25,7 +25,8 @@ export async function scheduleScreen(view, _args, options = {}) {
 	// the fields as they are now.
 	let review;
 	let sure = false; // the removal's second step
-	const form = { prompt: "", name: "", when: "", files: false, commands: false, hosts: "", minutes: "30", tools: "100", catchUp: "report" };
+	const blank = { prompt: "", name: "", when: "", files: false, commands: false, hosts: "", calls: "", minutes: "30", tools: "100", catchUp: "report" };
+	let form = { ...blank };
 
 	const request = async (command) => {
 		panel.el.dataset.busy = "true";
@@ -108,6 +109,16 @@ export async function scheduleScreen(view, _args, options = {}) {
 		);
 	};
 
+	const preview = async (sent) => {
+		const answer = await request({ type: "schedule_preview", form: sent });
+		if (answer.summary) {
+			form = sent;
+			creating = true;
+			review = { summary: answer.summary, form: sent, fingerprint: answer.fingerprint };
+			draw();
+		}
+	};
+
 	const creation = () => {
 		if (review)
 			return [
@@ -119,17 +130,17 @@ export async function scheduleScreen(view, _args, options = {}) {
 						type: "button",
 						class: "primary",
 						dataset: { action: "create" },
-						text: labels.create,
+						text: review.form.revision ? labels.save : labels.create,
 						onclick: async () => {
 							const shown = review;
 							const answer = await request({ type: "schedule_create", form: shown.form, fingerprint: shown.fingerprint });
 							if (answer.error) review = undefined;
 							else {
-								view.app.toast(t("scheduleCreated", shown.form.name.trim()));
+								view.app.toast(shown.form.revision ? labels.saved : t("scheduleCreated", shown.form.name.trim()));
 								chosen = shown.form.name.trim();
 								creating = false;
 								review = undefined;
-								Object.assign(form, { prompt: "", name: "", when: "", files: false, commands: false, hosts: "" });
+								form = { ...blank };
 							}
 							draw();
 						},
@@ -145,14 +156,15 @@ export async function scheduleScreen(view, _args, options = {}) {
 					}),
 				),
 			];
-		const prompt = h("textarea", {
+		const area = (key) => h("textarea", {
 			class: "field",
-			text: form.prompt,
-			dataset: { field: "prompt", autofocus: "" },
+			text: form[key],
+			dataset: { field: key, ...(key === "prompt" ? { autofocus: "" } : {}) },
 			oninput: (event) => {
-				form.prompt = event.target.value;
+				form[key] = event.target.value;
 			},
 		});
+		const calls = area("calls");
 		const catchUp = h(
 			"select",
 			{
@@ -172,20 +184,26 @@ export async function scheduleScreen(view, _args, options = {}) {
 					class: "schedule-form",
 					onsubmit: async (event) => {
 						event.preventDefault();
-						const sent = { ...form };
-						const answer = await request({ type: "schedule_preview", form: sent });
-						if (answer.summary) {
-							review = { summary: answer.summary, form: sent, fingerprint: answer.fingerprint };
-							draw();
-						}
+						await preview({ ...form });
 					},
 				},
-				field(labels.prompt, prompt),
-				field(labels.name, text("name", { placeholder: "nightly-tests" })),
+				field(labels.prompt, area("prompt")),
+				form.revision ? field(labels.displayName, text("title", { placeholder: form.name })) : field(labels.name, text("name", { placeholder: "nightly-tests" })),
+				form.revision && field(labels.cwd, text("cwd")),
+				form.revision && field(labels.model, text("model")),
 				whenField(),
 				check("files", labels.files),
 				check("commands", labels.commands),
 				field(labels.hosts, text("hosts", { placeholder: "api.github.com" })),
+				field(labels.calls, calls),
+				h("div", { class: "schedule-presets" }, ["tabs", "open", "navigate", "snapshot", "screenshot", "scroll", "wait", "close"].map((action) =>
+					h("button", { type: "button", text: `+ browser ${action}`, onclick: () => {
+						const lines = calls.value.split("\n").filter(Boolean);
+						form.calls = [...new Set([...lines, `browser ${action}`])].join("\n");
+						calls.value = form.calls;
+						calls.focus();
+					} }),
+				)),
 				h("div", { class: "schedule-limits" }, field(labels.minutes, text("minutes", { inputmode: "numeric" })), field(labels.tools, text("tools", { inputmode: "numeric" }))),
 				field(labels.catchUp, catchUp),
 				h("div", { class: "schedule-actions" }, h("button", { type: "submit", class: "primary", dataset: { action: "review" }, text: t("scheduleReview") })),
@@ -194,11 +212,28 @@ export async function scheduleScreen(view, _args, options = {}) {
 	};
 
 	const taskDetail = (task) => [
-		h("h3", { class: "tutorial-title", text: task.id }),
+		h("h3", { class: "tutorial-title", text: task.form?.title ? `${task.form.title} · ${task.id}` : task.id }),
 		h("p", { class: "panel-text" }, h("code", { text: task.when }), " · ", h("span", { dataset: { state: task.active ? "active" : "paused" }, class: "schedule-state", text: task.active ? labels.active : labels.paused })),
 		h("p", { class: "panel-text", text: task.prompt }),
 		h("p", { class: "panel-text muted", text: task.cwd }),
 		h("p", { class: "panel-text muted", text: task.limits }),
+		task.form && h("button", { type: "button", dataset: { action: "edit" }, disabled: Boolean(state.unsafe), text: labels.edit, onclick: () => {
+			form = { ...task.form };
+			creating = true;
+			sure = false;
+			draw();
+		} }),
+		task.denied?.length > 0 && h("h4", { class: "perm-heading", text: labels.denied }),
+		task.denied?.map((call) => h("div", { class: "schedule-actions" },
+			h("code", { text: call }),
+			h("button", { type: "button", dataset: { action: "approve" }, disabled: Boolean(state.unsafe), text: labels.approve, onclick: () => {
+				const edited = { ...task.form };
+				if (call.startsWith("host ")) edited.hosts = [edited.hosts, call.slice(5)].filter(Boolean).join(", ");
+				else edited.calls = [edited.calls, call].filter(Boolean).join("\n");
+				return preview(edited);
+			} }),
+		)),
+		task.permissions && h("pre", { class: "schedule-summary", text: task.permissions }),
 		h("h4", { class: "perm-heading", text: task.runs.length > 0 ? labels.lastRuns : labels.noRun }),
 		task.runs.length > 0 && h("ul", { class: "perm-rules" }, task.runs.map((run) => h("li", { text: run }))),
 		h(
@@ -233,14 +268,15 @@ export async function scheduleScreen(view, _args, options = {}) {
 
 	const draw = () => {
 		list.setItems(
-			state.tasks.map((task) => ({ label: task.id, meta: task.active ? "" : labels.paused, description: task.when, value: task.id, current: task.id === chosen && !creating })),
+			state.tasks.map((task) => ({ label: task.form?.title || task.id, meta: task.active ? "" : labels.paused, description: task.when, value: task.id, current: task.id === chosen && !creating })),
 			Math.max(0, state.tasks.findIndex((task) => task.id === chosen)),
 		);
 		clear(detail);
+		detail.scrollTop = 0;
 		const task = state.tasks.find((entry) => entry.id === chosen);
 		if (state.unsafe) detail.append(h("p", { class: "panel-text warning", text: state.unsafe }));
 		if (creating && !state.unsafe) detail.append(...creation());
-		else if (task) detail.append(...taskDetail(task).filter(Boolean));
+		else if (task) detail.append(...taskDetail(task).flat().filter(Boolean));
 		else if (!state.unsafe) detail.append(h("p", { class: "panel-text muted", text: t("scheduleNone") }));
 		detail.querySelector("[data-autofocus]")?.focus({ preventScroll: true });
 	};
@@ -251,6 +287,7 @@ export async function scheduleScreen(view, _args, options = {}) {
 		disabled: Boolean(state.unsafe),
 		text: labels.new,
 		onclick: () => {
+			if (form.revision) form = { ...blank };
 			creating = true;
 			review = undefined;
 			sure = false;

@@ -29,7 +29,7 @@ import prismExtension from "../src/fork/prism/index.ts";
 import { handleBuiltinCommand, MAX_READ_BYTES, MAX_READ_CHUNK } from "../src/fork/rpc-builtins.ts";
 import type { SandboxField, SandboxPanelState } from "../src/fork/sandbox-panel.ts";
 import { type ScheduleSnapshot, scheduleCommand } from "../src/fork/schedule-command.ts";
-import { type PrismLauncher, realSystemd, type SystemdUser } from "../src/fork/scheduled-tasks.ts";
+import { type PrismLauncher, realSystemd, recordRun, type SystemdUser } from "../src/fork/scheduled-tasks.ts";
 import type { TutorialPanelState } from "../src/fork/tutorial.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { createHarness, createTestUiContext, type Harness } from "./suite/harness.ts";
@@ -438,6 +438,34 @@ describe("fork.10: the window's screens", () => {
 			expect(existsSync(join(agentDir, "units"))).toBe(false);
 		});
 
+		it("reviews a refused call and rejects stale changes", async () => {
+			const units = systemd();
+			const { call } = await engine(undefined, units);
+			const { fingerprint } = await call<ScheduleAnswer>({ type: "schedule_preview", form });
+			await call<ScheduleAnswer>({ type: "schedule_create", form, fingerprint });
+			recordRun("nightly", {
+				at: new Date().toISOString(),
+				outcome: "finished",
+				detail: "blocked",
+				denied: ["browser tabs", "browser evaluate"],
+			});
+			const { state } = await call<ScheduleAnswer>({ type: "schedule_get" });
+			expect(state.tasks[0].denied).toEqual(["browser tabs"]);
+			const edited = { ...state.tasks[0].form, calls: "browser tabs", model: "test/fake", when: "weekly" };
+			const preview = await call<ScheduleAnswer>({ type: "schedule_preview", form: edited });
+			expect(preview.summary).toContain("browser tabs");
+			const save = { type: "schedule_create", form: edited, fingerprint: preview.fingerprint };
+			const saved = await call<ScheduleAnswer>(save);
+			expect(saved.error).toBeUndefined();
+			expect(saved.state.tasks[0]).toMatchObject({
+				when: "weekly",
+				denied: [],
+				form: { ...edited, revision: expect.any(String) },
+			});
+			expect(saved.state.tasks[0].form.revision).not.toBe(edited.revision);
+			expect((await call<ScheduleAnswer>(save)).error).toContain("changed");
+			expect(units.calls).toContainEqual(["restart", "prism-task-nightly.timer"]);
+		});
 		it("creates, pauses and removes a task, through systemd only", async () => {
 			const units = systemd();
 			const { call } = await engine(undefined, units);

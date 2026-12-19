@@ -22,6 +22,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 import type { ExtensionContext } from "../src/core/extensions/types.ts";
+import { SessionManager } from "../src/core/session-manager.ts";
 import checkpoints, { checkpointDir, checkpointPanel } from "../src/fork/checkpoints.ts";
 import {
 	type CommandChange,
@@ -704,5 +705,199 @@ describe.skipIf(!findBwrap())("fork: files changed by sandboxed commands", () =>
 		expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("a0\n");
 		expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("b0\n");
 		expect(existsSync(join(cwd, "c.txt"))).toBe(false);
+	});
+});
+
+describe("fork: command-git lock ownership across engines on the same session", () => {
+	let home: string;
+	const harnesses: Harness[] = [];
+
+	beforeEach(() => {
+		home = mkdtempSync(join(tmpdir(), "prism-command-lock-"));
+		setEnv(home);
+	});
+	afterEach(async () => {
+		for (const harness of harnesses.splice(0)) {
+			await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			harness.cleanup();
+		}
+		vi.unstubAllEnvs();
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	it("does not let a second engine closing the same session delete the first engine's private Git folder", async () => {
+		const sessionDir = join(home, "sessions");
+		mkdirSync(sessionDir, { recursive: true });
+		const sessionFile = join(sessionDir, "shared.jsonl");
+
+		const a = await createHarness({
+			extensionFactories: [checkpoints, fileBrowser],
+			sessionManager: SessionManager.open(sessionFile, sessionDir),
+		});
+		harnesses.push(a);
+		const cwd = a.tempDir;
+		git(cwd, "init", "-q", "-b", "main");
+		writeFileSync(join(cwd, "base.txt"), "base\n");
+		git(cwd, "add", "-A");
+		git(cwd, "commit", "-qm", "init");
+		await a.session.bindExtensions({ uiContext: createTestUiContext() });
+
+		// Command 1 in A creates the private command-git folder and acquires its lock.
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "echo one > one.txt" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("first");
+		const dirA = join(checkpointDir(a.sessionManager)!, "command-git");
+		expect(existsSync(dirA)).toBe(true);
+
+		// Engine B opens the same session file without running any tool, then closes while A runs command 2.
+		const b = await createHarness({
+			extensionFactories: [checkpoints, fileBrowser],
+			sessionManager: SessionManager.open(sessionFile, sessionDir),
+		});
+		await b.session.bindExtensions({ uiContext: createTestUiContext() });
+
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 0.25 && echo two > two.txt" }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("ok"),
+		]);
+		const promptTwo = a.session.prompt("second");
+		await new Promise((r) => setTimeout(r, 80));
+		await b.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		b.cleanup();
+		await promptTwo;
+
+		// A's private Git folder must still exist and have recorded both one.txt and two.txt.
+		expect(existsSync(dirA)).toBe(true);
+		const produced = producedFiles(a.sessionManager.getBranch()).map((f) => f.path);
+		expect(produced).toContain(join(cwd, "one.txt"));
+		expect(produced).toContain(join(cwd, "two.txt"));
+
+		// Witness with a distinct session closing must also leave A intact.
+		const distinctFile = join(sessionDir, "other.jsonl");
+		const c = await createHarness({
+			extensionFactories: [checkpoints, fileBrowser],
+			sessionManager: SessionManager.open(distinctFile, sessionDir),
+		});
+		await c.session.bindExtensions({ uiContext: createTestUiContext() });
+		await c.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		c.cleanup();
+
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "echo three > three.txt" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("third");
+		const producedAfter = producedFiles(a.sessionManager.getBranch()).map((f) => f.path);
+		expect(producedAfter).toContain(join(cwd, "three.txt"));
+	});
+
+	it("attributes symlink creation and deletion to the link path while keeping write/edit on the target", async () => {
+		const a = await createHarness({ extensionFactories: [checkpoints, fileBrowser] });
+		harnesses.push(a);
+		const cwd = a.tempDir;
+		git(cwd, "init", "-q", "-b", "main");
+		writeFileSync(join(cwd, "target.txt"), "hello\n");
+		git(cwd, "add", "-A");
+		git(cwd, "commit", "-qm", "init");
+		await a.session.bindExtensions({ uiContext: createTestUiContext() });
+
+		// Create a symlink to an existing file.
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "ln -s target.txt link.txt" }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("link");
+		const afterLink = producedFiles(a.sessionManager.getBranch());
+		expect(afterLink.find((f) => f.path === join(cwd, "target.txt"))).toBeUndefined();
+		expect(afterLink.find((f) => f.path === join(cwd, "link.txt"))?.change).toBe("created");
+
+		// Writing through the symlink still attributes the modification to the target file.
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("write", { path: "link.txt", content: "updated\n" }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("write link");
+		const afterWrite = producedFiles(a.sessionManager.getBranch());
+		expect(afterWrite.find((f) => f.path === join(cwd, "target.txt"))?.source).toBe("write");
+
+		// Deleting the symlink attributes the deletion to the link path.
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "rm link.txt" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("unlink");
+		const afterUnlink = producedFiles(a.sessionManager.getBranch());
+		expect(afterUnlink.find((f) => f.path === join(cwd, "link.txt"))?.change).toBe("deleted");
+	});
+
+	it("distinguishes creation, modification and deletion for files larger than the capture ceiling", async () => {
+		const a = await createHarness({ extensionFactories: [checkpoints, fileBrowser] });
+		harnesses.push(a);
+		const cwd = a.tempDir;
+		git(cwd, "init", "-q", "-b", "main");
+		writeFileSync(join(cwd, "base.txt"), "base\n");
+		git(cwd, "add", "-A");
+		git(cwd, "commit", "-qm", "init");
+		await a.session.bindExtensions({ uiContext: createTestUiContext() });
+
+		const bigBytes = MAX_FILE_BYTES + 1024 * 1024;
+		// 1) Creating a new 9 MiB file must be recorded as created (and non-undoable).
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: `head -c ${bigBytes} /dev/zero > big.bin` }), {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("create big");
+		const created = producedFiles(a.sessionManager.getBranch()).find((f) => f.path === join(cwd, "big.bin"));
+		expect(created?.change).toBe("created");
+		expect(created?.undoable).toBe(false);
+
+		// 2) Modifying that 9 MiB file must be recorded as changed (and non-undoable).
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "echo x >> big.bin" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("modify big");
+		const modified = producedFiles(a.sessionManager.getBranch()).find((f) => f.path === join(cwd, "big.bin"));
+		expect(modified?.change).toBe("changed");
+		expect(modified?.undoable).toBe(false);
+
+		// 3) Deleting that 9 MiB file must be recorded as deleted (and non-undoable).
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "rm big.bin" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("delete big");
+		const deleted = producedFiles(a.sessionManager.getBranch()).find((f) => f.path === join(cwd, "big.bin"));
+		expect(deleted?.change).toBe("deleted");
+		expect(deleted?.undoable).toBe(false);
+	});
+
+	it("respects commandChanges: false when global settings.json starts with a UTF-8 BOM", async () => {
+		writeFileSync(join(home, "settings.json"), Buffer.from(`\uFEFF{"commandChanges":false}\n`, "utf8"));
+		const a = await createHarness({ extensionFactories: [checkpoints, fileBrowser] });
+		harnesses.push(a);
+		const cwd = a.tempDir;
+		git(cwd, "init", "-q", "-b", "main");
+		writeFileSync(join(cwd, "base.txt"), "base\n");
+		git(cwd, "add", "-A");
+		git(cwd, "commit", "-qm", "init");
+		await a.session.bindExtensions({ uiContext: createTestUiContext() });
+
+		a.setResponses([
+			fauxAssistantMessage(fauxToolCall("bash", { command: "echo ignored > nope.txt" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("ok"),
+		]);
+		await a.session.prompt("bom off");
+		expect(producedFiles(a.sessionManager.getBranch())).toEqual([]);
 	});
 });

@@ -146,6 +146,19 @@ describe("provider error body passthrough (per-tier regression)", () => {
 		expect(output.errorMessage).not.toBe("403 status code (no body)");
 	});
 
+	it("removes echoed Chat Completions credentials from errors while retaining the reason", async () => {
+		const apiKey = "fixture-only";
+		const token = "second-fixture";
+		openaiMock.parsedBody = { error: `denied ${apiKey}`, metadata: { raw: `${token} ${apiKey}` } };
+		const output = await drainResult(
+			streamOpenAICompletions(completionsModel, context, { apiKey, headers: { authorization: `Bearer ${token}` } }),
+		);
+		expect(output.errorMessage).toContain("403");
+		expect(output.errorMessage).toContain("denied");
+		expect(output.errorMessage).not.toContain(apiKey);
+		expect(output.errorMessage).not.toContain(token);
+	});
+
 	it("openai-completions does not double-print the OpenRouter metadata.raw extra", async () => {
 		// OpenRouter returns the extra reason under error.error.metadata.raw, which
 		// is part of the parsed body normalizeProviderError already surfaces. The

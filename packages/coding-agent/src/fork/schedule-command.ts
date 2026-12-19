@@ -1,11 +1,12 @@
 /**
  * fork.9 (CAP-01): /schedule, where the user creates, pauses and removes scheduled tasks (scheduled-tasks.ts).
- * Creating  * writes systemd user units, a change to the user's system: only after the user read everything the task may
+ * Saving writes systemd user units, a change to the user's system: only after the user read everything the task may
  * do and confirmed. The model may propose a task (`propose_scheduled_task`); the user confirms it on the same
  * screen, and nothing is written otherwise.
  */
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import type { ExtensionAPI, ExtensionContext } from "../core/extensions/types.ts";
@@ -24,6 +25,7 @@ import {
 	removeTask,
 	type ScheduledTask,
 	type SystemdUser,
+	scheduledCall,
 	scheduledRun,
 	setTaskPaused,
 	taskEnabled,
@@ -43,10 +45,26 @@ const COMMANDS: ScopeOperation = {
 	hosts: [],
 };
 
-const proposalSchema = Type.Object(
+const creationSchema = Type.Object(
 	{
 		prompt: Type.String({ minLength: 1, description: "What each run does: the prompt the unattended run gets" }),
 		name: Type.String({ description: "Lower case letters, digits and dashes, 40 at most" }),
+		title: Type.Optional(Type.String({ description: "Editable display name. The systemd task id stays the same." })),
+		edit: Type.Optional(
+			Type.Boolean({
+				description: "True to propose changes to an existing task by name. Omitted fields stay unchanged.",
+			}),
+		),
+		cwd: Type.Optional(Type.String({ description: "Absolute project folder" })),
+		model: Type.Optional(Type.String({ description: "provider/model or empty for the default" })),
+		calls: Type.Optional(
+			Type.Array(
+				Type.String({
+					description:
+						"Literal bash/background command, write/edit absolute path, or browser action (tabs, open, navigate, snapshot, screenshot, scroll, wait, close). One per entry, e.g. browser tabs. Browser navigation requires hosts.",
+				}),
+			),
+		),
 		when: Type.String({ description: "A systemd calendar expression, e.g. 'Mon..Fri 09:00' or 'daily'" }),
 		change_files: Type.Boolean({ description: "Whether it may change the project's files" }),
 		run_commands: Type.Boolean({ description: "Whether it may run commands in the sandbox, except dangerous ones" }),
@@ -62,6 +80,10 @@ const proposalSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const proposalSchema = Type.Object(
+	{ ...Type.Partial(creationSchema).properties, name: creationSchema.properties.name },
+	{ additionalProperties: false },
+);
 const NETWORK_WHAT = "Connect to these hosts (commands it may run, web_fetch, web_search)";
 /** A host name or a `*.` wildcard: no address, port or path, so the scope reads as what it allows. */
 const HOST_RE = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -81,7 +103,7 @@ export function describeRun(run: RunRecord, last = false): string {
 		?.split("\n")
 		.map((line) => line.replace(/^\s*•\s*/, "").trim())
 		.filter(Boolean)
-		.map((line) => t(line))
+		.map((line) => visibleText(t(line)))
 		.join(" · ");
 	return `${formatWhen(new Date(run.at))} ${outcome}${detail ? `: ${detail}` : ""}`;
 }
@@ -115,28 +137,44 @@ function taskLines(prompt: string): string {
 }
 
 /** Everything the user reads before the units are written. */
-export function scheduleSummary(task: ScheduledTask, next: { at: Date; normalized: string }, unitDir: string): string {
+function permissionsText(task: ScheduledTask): string {
 	return [
-		t("Create this scheduled task?"),
+		t("What it may do without asking (nobody is there to answer):"),
+		...(task.operations.length > 0
+			? task.operations.map(
+					(op) =>
+						`  • ${visibleText(t(op.what))}${op.hosts.length ? `: ${visibleText(op.hosts.join(", "))}` : ""}`,
+				)
+			: !task.calls?.length
+				? [`  • ${t("Read the project and run safe commands only")}`]
+				: []),
+		...(task.calls ?? []).map((call) => `  • ${visibleText(call)}`),
+		...(task.calls?.some((call) => call.startsWith("browser "))
+			? [t("Browser actions use your signed-in browser in tabs opened by this task.")]
+			: []),
+	].join("\n");
+}
+
+export function scheduleSummary(
+	task: ScheduledTask,
+	next: { at: Date; normalized: string },
+	unitDir: string,
+	editing = false,
+): string {
+	return [
+		editing ? fill("Save changes to {0} for future runs?", task.id) : t("Create this scheduled task?"),
+		...(task.title ? [`${t("Display name")} · ${visibleText(task.title)}`] : []),
 		// fork.12 security audit: the prompt is the model's free text; its controls show, its lines stay.
 		// After AS-017: a prompt of several lines shows as a block, which no line of it can leave.
 		taskLines(task.prompt),
-		`${t("Folder:")} ${task.cwd}`,
+		`${t("Folder:")} ${visibleText(task.cwd)}`,
 		`${t("When:")} ${visibleText(task.onCalendar)} (${next.normalized}) · ${t("next run:")} ${formatWhen(next.at)}`,
-		[
-			t("What it may do without asking (nobody is there to answer):"),
-			...(task.operations.length > 0
-				? task.operations.map(
-						(operation) =>
-							`  • ${t(operation.what)}${operation.hosts.length > 0 ? `: ${operation.hosts.join(", ")}` : ""}`,
-					)
-				: [`  • ${t("Read the project and run safe commands only")}`]),
-			t(
-				"Everything else is refused and reported: no sudo, no unrestricted mode, no command outside the sandbox, no new network host, not your allow rules.",
-			),
-		].join("\n"),
+		permissionsText(task),
+		t(
+			"Everything else is refused and reported: no sudo, no unrestricted mode, no command outside the sandbox, no new network host, not your allow rules.",
+		),
 		fill("Limits per run: {0} min, {1} tool calls.", String(task.budget.minutes), String(task.budget.tools)),
-		`${t("Model:")} ${task.model ?? t("the default model")}`,
+		`${t("Model:")} ${visibleText(task.model ?? t("the default model"))}`,
 		task.catchUp === "report"
 			? t("A run missed while the computer was off is reported, not run late.")
 			: t("A run missed while the computer was off runs at the next start."),
@@ -153,7 +191,7 @@ function parseHosts(text: string): string[] | { error: string } {
 		.split(/[\s,]+/)
 		.map((host) => host.trim().toLowerCase())
 		.filter(Boolean);
-	const bad = hosts.find((host) => !HOST_RE.test(host));
+	const bad = hosts.find((host) => !HOST_RE.test(host) || /^[\d.]+$/.test(host));
 	return bad ? { error: fill("Invalid host: {0}. Give names such as api.github.com or *.example.com.", bad) } : hosts;
 }
 
@@ -168,6 +206,11 @@ function operationsFor(files: boolean, commands: boolean, hosts: string[]): Scop
 
 /** the window's /schedule screen: the same tasks, checks and installation as data. */
 export interface ScheduleForm {
+	title?: string;
+	revision?: string;
+	cwd?: string;
+	model?: string;
+	calls?: string;
 	prompt: string;
 	name: string;
 	when: string;
@@ -189,6 +232,9 @@ export interface ScheduleSnapshot {
 		active: boolean;
 		runs: string[];
 		limits: string;
+		form: ScheduleForm;
+		permissions: string;
+		denied: string[];
 	}>;
 	labels: Record<string, string>;
 }
@@ -213,6 +259,17 @@ export function schedulePanel(ctx: ExtensionContext): SchedulePanel | undefined 
 function scheduleLabels(): Record<string, string> {
 	return {
 		title: t("Scheduled tasks"),
+		displayName: t("Display name"),
+		edit: t("Edit task"),
+		save: t("Save changes"),
+		saved: t("Scheduled task updated."),
+		cwd: t("Folder:"),
+		model: t("Model (provider/id, empty for default)"),
+		calls: t(
+			"One per line. Use browser tabs, open, navigate, snapshot, screenshot, scroll, wait or close with the browser prefix. Use bash or background with a command, write or edit with an absolute path.",
+		),
+		denied: t("Refused calls · review for future runs"),
+		approve: t("Review permission"),
 		new: t("New scheduled task"),
 		prompt: t("What should the task do? (its prompt)"),
 		name: t("Name: lower case letters, digits and dashes"),
@@ -239,52 +296,115 @@ function scheduleLabels(): Record<string, string> {
 }
 
 /** What a summary shows of a task: all of it but its creation time. */
-function taskFingerprint(task: ScheduledTask): string {
+function taskFingerprint(task: ScheduledTask, revision?: string): string {
 	const { createdAt: _createdAt, ...shown } = task;
-	return createHash("sha256").update(JSON.stringify(shown)).digest("hex");
+	return createHash("sha256")
+		.update(JSON.stringify([shown, revision]))
+		.digest("hex");
+}
+
+function editForm(task: ScheduledTask): ScheduleForm {
+	return {
+		revision: taskFingerprint(task, task.createdAt),
+		name: task.id,
+		title: task.title ?? "",
+		prompt: task.prompt,
+		when: task.onCalendar,
+		cwd: task.cwd,
+		model: task.model ?? "",
+		files: task.operations.some((op) => op.writes.includes("**")),
+		commands: task.operations.some((op) => op.commands.includes("*")),
+		hosts: task.operations.flatMap((op) => op.hosts).join(", "),
+		calls: task.calls?.join("\n") ?? "",
+		minutes: String(task.budget.minutes),
+		tools: String(task.budget.tools),
+		catchUp: task.catchUp,
+	};
+}
+
+function deniedCalls(form: ScheduleForm, records: RunRecord[]): string[] {
+	const hosts = form.hosts.split(", ");
+	const calls = form.calls?.split("\n") ?? [];
+	return [...new Set(records.flatMap((run) => (Array.isArray(run.denied) ? run.denied : [])))].filter(
+		(call) =>
+			typeof call === "string" &&
+			(call.startsWith("host ")
+				? HOST_RE.test(call.slice(5)) && !hosts.includes(call.slice(5))
+				: scheduledCall.test(call) && !calls.includes(call)),
+	);
+}
+
+/** The checks of `/schedule`'s questions, all at once. */
+async function draft(
+	systemd: SystemdUser,
+	launcher: PrismLauncher,
+	ctx: ExtensionContext,
+	form: ScheduleForm,
+): Promise<
+	{ previous?: ScheduledTask; task: ScheduledTask; next: { at: Date; normalized: string } } | { error: string }
+> {
+	const cwd = String(form.cwd ?? ctx.cwd).trim();
+	if (!isAbsolute(cwd) || /[\p{C}\p{Zl}\p{Zp}]/u.test(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
+		return { error: t("Choose an existing folder by its absolute path.") };
+	const model = String(form.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "")).trim();
+	if (model && !/^[^\s/\p{C}]+\/[^\s\p{C}]+$/u.test(model))
+		return { error: t("Use provider/model or leave the model empty.") };
+	const unsafe = unsafeLauncher(launcher, cwd);
+	if (unsafe) return { error: `${t("This Prism cannot schedule tasks:")} ${t(unsafe)}` };
+	const prompt = String(form.prompt ?? "").trim();
+	const title = String(form.title ?? "").trim();
+	if (title && (visibleText(title) !== title || title.length > 100))
+		return { error: t("Use a single line of up to 100 characters.") };
+	if (!prompt) return { error: t("What should the task do? (its prompt)") };
+	const id = String(form.name ?? "").trim();
+	if (!validTaskId(id)) return { error: t("Invalid name: lower case letters, digits and dashes, 40 at most.") };
+	const previous = readScheduledTask(id);
+	if (form.revision !== undefined) {
+		if (!previous || form.revision !== editForm(previous).revision)
+			return { error: t("The task changed. Reopen it before editing.") };
+	} else if (previous) return { error: fill("A task named {0} already exists.", id) };
+	const onCalendar = String(form.when ?? "").trim();
+	if (!onCalendar) return { error: t("When? A systemd calendar expression") };
+	const next = await nextElapse(onCalendar, systemd);
+	if ("error" in next) return { error: `${t("Invalid schedule:")} ${next.error}` };
+	const hosts = parseHosts(String(form.hosts ?? ""));
+	if ("error" in hosts) return { error: hosts.error };
+	const calls = [
+		...new Set(
+			String(form.calls ?? "")
+				.split("\n")
+				.map((call) => call.trim())
+				.filter(Boolean),
+		),
+	];
+	if (calls.some((call) => call.length > 1024 || !scheduledCall.test(call) || /^(write|edit) [^/]/.test(call)))
+		return { error: t("Invalid permission. Use one supported call per line.") };
+	const minutes = positiveInteger(String(form.minutes ?? ""), 30, 24 * 60);
+	const tools = positiveInteger(String(form.tools ?? ""), 100, 10_000);
+	if (minutes === undefined || tools === undefined) return { error: t("Invalid limit: a whole number above zero.") };
+	return {
+		next,
+		previous,
+		task: {
+			version: 1,
+			id,
+			prompt,
+			cwd,
+			onCalendar,
+			operations: operationsFor(form.files === true, form.commands === true, hosts),
+			...(title ? { title } : {}),
+			budget: { minutes, tools },
+			...(model ? { model } : {}),
+			...(calls.length ? { calls } : {}),
+			catchUp: form.catchUp === "run" ? "run" : "report",
+			createdAt: previous?.createdAt ?? new Date().toISOString(),
+		},
+	};
 }
 
 function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): SchedulePanel {
 	const fail = (error: unknown) => (error instanceof Error ? error.message : String(error));
 	const known = (id: string): boolean => listScheduledTasks().some((task) => task.id === id);
-	/** The checks of `/schedule`'s questions, all at once. */
-	const draft = async (
-		ctx: ExtensionContext,
-		form: ScheduleForm,
-	): Promise<{ task: ScheduledTask; next: { at: Date; normalized: string } } | { error: string }> => {
-		const unsafe = unsafeLauncher(launcher, ctx.cwd);
-		if (unsafe) return { error: `${t("This Prism cannot schedule tasks:")} ${t(unsafe)}` };
-		const prompt = String(form.prompt ?? "").trim();
-		if (!prompt) return { error: t("What should the task do? (its prompt)") };
-		const id = String(form.name ?? "").trim();
-		if (!validTaskId(id)) return { error: t("Invalid name: lower case letters, digits and dashes, 40 at most.") };
-		if (readScheduledTask(id)) return { error: fill("A task named {0} already exists.", id) };
-		const onCalendar = String(form.when ?? "").trim();
-		if (!onCalendar) return { error: t("When? A systemd calendar expression") };
-		const next = await nextElapse(onCalendar, systemd);
-		if ("error" in next) return { error: `${t("Invalid schedule:")} ${next.error}` };
-		const hosts = parseHosts(String(form.hosts ?? ""));
-		if ("error" in hosts) return { error: hosts.error };
-		const minutes = positiveInteger(String(form.minutes ?? ""), 30, 24 * 60);
-		const tools = positiveInteger(String(form.tools ?? ""), 100, 10_000);
-		if (minutes === undefined || tools === undefined)
-			return { error: t("Invalid limit: a whole number above zero.") };
-		return {
-			next,
-			task: {
-				version: 1,
-				id,
-				prompt,
-				cwd: ctx.cwd,
-				onCalendar,
-				operations: operationsFor(form.files === true, form.commands === true, hosts),
-				budget: { minutes, tools },
-				...(ctx.model ? { model: `${ctx.model.provider}/${ctx.model.id}` } : {}),
-				catchUp: form.catchUp === "run" ? "run" : "report",
-				createdAt: new Date().toISOString(),
-			},
-		};
-	};
 	return {
 		snapshot: async (ctx) => {
 			const unsafe = unsafeLauncher(launcher, ctx.cwd);
@@ -294,12 +414,16 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 				...(unsafe ? { unsafe: `${t("This Prism cannot schedule tasks:")} ${t(unsafe)}` } : {}),
 				tasks: tasks.map((task, index) => {
 					const records = lastRuns(task.id);
+					const form = editForm(task);
 					return {
 						id: task.id,
 						when: task.onCalendar,
 						prompt: task.prompt,
 						cwd: task.cwd,
 						active: enabled[index] !== false,
+						form,
+						permissions: permissionsText(task),
+						denied: deniedCalls(form, records),
 						runs: records.map((run, index) => describeRun(run, index === records.length - 1)),
 						limits: fill(
 							"Limits per run: {0} min, {1} tool calls.",
@@ -312,23 +436,23 @@ function schedulePanelFor(systemd: SystemdUser, launcher: PrismLauncher): Schedu
 			};
 		},
 		preview: async (ctx, form) => {
-			const made = await draft(ctx, form);
+			const made = await draft(systemd, launcher, ctx, form);
 			return "error" in made
 				? made
 				: {
-						summary: scheduleSummary(made.task, made.next, systemd.unitDir()),
-						fingerprint: taskFingerprint(made.task),
+						summary: scheduleSummary(made.task, made.next, systemd.unitDir(), Boolean(made.previous)),
+						fingerprint: taskFingerprint(made.task, form.revision),
 					};
 		},
 		create: async (ctx, form, fingerprint) => {
-			const made = await draft(ctx, form);
+			const made = await draft(systemd, launcher, ctx, form);
 			if ("error" in made) return made.error;
 			// fork: the window's form stays editable while its summary is
 			// prepared; only the task that summary showed is created.
-			if (fingerprint !== taskFingerprint(made.task))
+			if (fingerprint !== taskFingerprint(made.task, form.revision))
 				return t("The task is not the one its summary showed. Review it again before creating it.");
 			try {
-				await installTask(made.task, systemd, undefined, launcher);
+				await installTask(made.task, systemd, undefined, launcher, made.previous);
 				return undefined;
 			} catch (error) {
 				return fail(error);
@@ -388,9 +512,10 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			next: { at: Date; normalized: string },
 			intro?: string,
 			proposal?: { signal: AbortSignal | undefined },
+			previous?: ScheduledTask,
 		): Promise<boolean> => {
-			const confirm = t("Create the task");
-			const summary = scheduleSummary(task, next, systemd.unitDir());
+			const confirm = previous ? t("Save changes") : t("Create the task");
+			const summary = scheduleSummary(task, next, systemd.unitDir(), Boolean(previous));
 			// fork: the agent's proposal is asked with its call's signal, and holds only
 			// while that call runs and the mode still lets the agent change the configuration.
 			proposal?.signal?.throwIfAborted();
@@ -404,7 +529,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				if (mode === undefined || mode === "safe")
 					throw new Error("Scheduled tasks cannot be proposed in safe mode.");
 			}
-			await installTask(task, systemd, undefined, launcher);
+			await installTask(task, systemd, undefined, launcher, previous);
 			return true;
 		};
 
@@ -463,6 +588,15 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				ctx.ui.notify(t("Invalid limit: a whole number above zero."), "error");
 				return;
 			}
+			const calls =
+				(await ctx.ui.editor(scheduleLabels().calls))
+					?.split("\n")
+					.map((s) => s.trim())
+					.filter(Boolean) ?? [];
+			if (calls.some((call) => !scheduledCall.test(call) || call.length > 1024 || /^(write|edit) [^/]/.test(call))) {
+				ctx.ui.notify(t("Invalid permission. Use one supported call per line."), "error");
+				return;
+			}
 			const report = t("Report it only (recommended)");
 			const catchUp =
 				(await ctx.ui.select(t("A run missed while the computer was off:"), [report, t("Run it late")])) === report
@@ -475,6 +609,7 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				cwd: ctx.cwd,
 				onCalendar,
 				operations,
+				...(calls.length ? { calls } : {}),
 				budget: { minutes, tools },
 				...(ctx.model ? { model: `${ctx.model.provider}/${ctx.model.id}` } : {}),
 				catchUp,
@@ -488,6 +623,51 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			}
 		};
 
+		const edit = async (ctx: ExtensionContext, form: ScheduleForm, denied?: string) => {
+			const labels = scheduleLabels();
+			if (denied) {
+				if (denied.startsWith("host ")) form.hosts = [form.hosts, denied.slice(5)].filter(Boolean).join(", ");
+				else form.calls = [form.calls, denied].filter(Boolean).join("\n");
+			} else {
+				const fields = [
+					"title",
+					"prompt",
+					"when",
+					"cwd",
+					"model",
+					"files",
+					"commands",
+					"hosts",
+					"calls",
+					"minutes",
+					"tools",
+					"catchUp",
+				] as const;
+				while (true) {
+					const choices = fields.map((key) => {
+						const value = form[key];
+						const label =
+							key === "calls" ? t("Allowed calls") : key === "title" ? labels.displayName : labels[key];
+						return `${label} · ${typeof value === "boolean" ? t(value ? "Yes" : "No") : visibleText(value ?? "", { limit: 60 })}`;
+					});
+					const answer = await ctx.ui.select(form.name, [...choices, labels.save, labels.cancel]);
+					if (!answer || answer === labels.cancel) return;
+					if (answer === labels.save) break;
+					const key = fields[choices.indexOf(answer)];
+					if (key === "files" || key === "commands") form[key] = !form[key];
+					else if (key === "catchUp") form.catchUp = form.catchUp === "run" ? "report" : "run";
+					else {
+						const value = await ctx.ui.editor(key === "title" ? labels.displayName : labels[key], form[key]);
+						if (value !== undefined) form[key] = value;
+					}
+				}
+			}
+			const made = await draft(systemd, launcher, ctx, form);
+			if ("error" in made) return ctx.ui.notify(made.error, "error");
+			if (await confirmAndInstall(ctx, made.task, made.next, undefined, undefined, made.previous))
+				ctx.ui.notify(labels.saved, "info");
+		};
+
 		const manage = async (ctx: ExtensionContext, task: ScheduledTask): Promise<void> => {
 			const enabled = await taskEnabled(task.id, systemd);
 			const records = lastRuns(task.id);
@@ -495,17 +675,31 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			const pause = t("Pause");
 			const resume = t("Resume");
 			const remove = t("Remove");
+			const form = editForm(task);
+			const denied = deniedCalls(form, records);
+			const labels = scheduleLabels();
 			const choice = await ctx.ui.select(
 				[
 					// fork: the task file's text shows its controls.
 					`${task.id} · ${visibleText(task.onCalendar)} · ${enabled === false ? t("paused") : t("active")}`,
 					taskLines(task.prompt),
+					permissionsText(task),
 					...(runs.length > 0 ? [t("Last runs:"), ...runs] : [t("No run yet.")]),
 				].join("\n"),
-				[enabled === false ? resume : pause, remove, t("Back")],
+				[
+					labels.edit,
+					...(denied.length ? [labels.denied] : []),
+					enabled === false ? resume : pause,
+					remove,
+					t("Back"),
+				],
 			);
 			try {
-				if (choice === pause || choice === resume) {
+				if (choice === labels.edit) await edit(ctx, form);
+				else if (choice === labels.denied) {
+					const call = await ctx.ui.select(labels.denied, denied);
+					if (call && denied.includes(call)) await edit(ctx, form, call);
+				} else if (choice === pause || choice === resume) {
 					await setTaskPaused(task.id, choice === pause, systemd);
 					ctx.ui.notify(
 						fill(choice === pause ? "Scheduled task {0} paused." : "Scheduled task {0} resumed.", task.id),
@@ -537,8 +731,8 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 			label: "Propose a scheduled task",
 			permissions: ["none"],
 			description:
-				"Propose a scheduled task to the user: a prompt run later, unattended, by a systemd user timer, in the current folder. The user sees everything the task may do and creates it or not; nothing is written otherwise. Interactive terminal only.",
-			promptSnippet: "Propose a recurring unattended task; the user confirms it",
+				"Propose a recurring task or edit one by name (edit=true, only supply fields to change). Requires interactive user confirmation. Lists replace previous lists. Include the search provider host for web_search and individual browser actions plus allowed hosts for browser navigation.",
+			promptSnippet: "Propose or edit a recurring unattended task with user confirmation",
 			promptGuidelines: [
 				"Propose a scheduled task only when the user asks for something to run later or regularly. Ask for the least the task needs: no file changes, commands or hosts it does not use.",
 				"If the user declines, do not propose it again unless asked.",
@@ -551,38 +745,50 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				if (mode === undefined || mode === "safe")
 					throw new Error("Scheduled tasks cannot be proposed in safe mode.");
 				if (!Check(proposalSchema, params)) throw new Error("Invalid proposal.");
-				const unsafe = unsafeLauncher(launcher, ctx.cwd);
-				if (unsafe) throw new Error(`This Prism cannot schedule tasks: ${unsafe}`);
-				if (!validTaskId(params.name))
-					throw new Error("Invalid name: lower case letters, digits and dashes, 40 at most.");
-				if (readScheduledTask(params.name)) throw new Error(`A task named ${params.name} already exists.`);
-				const next = await nextElapse(params.when, systemd);
-				if ("error" in next) throw new Error(`Invalid schedule: ${next.error}`);
-				const hosts = parseHosts((params.hosts ?? []).join(","));
-				if ("error" in hosts) throw new Error(hosts.error);
-				const task: ScheduledTask = {
-					version: 1,
-					id: params.name,
-					prompt: params.prompt,
-					cwd: ctx.cwd,
-					onCalendar: params.when,
-					operations: operationsFor(params.change_files, params.run_commands, hosts),
-					budget: { minutes: params.minutes, tools: params.tool_calls },
-					...(ctx.model ? { model: `${ctx.model.provider}/${ctx.model.id}` } : {}),
-					catchUp: params.catch_up ?? "report",
-					createdAt: new Date().toISOString(),
+				if (!params.edit && !Check(creationSchema, params))
+					throw new Error("A new task needs a prompt, schedule, file and command permissions and limits.");
+				const existing = params.edit ? readScheduledTask(params.name) : undefined;
+				if (params.edit && !existing) throw new Error("No such scheduled task.");
+				const old = existing && editForm(existing);
+				const form: ScheduleForm = {
+					name: params.name,
+					title: params.title ?? old?.title,
+					revision: old?.revision,
+					prompt: params.prompt ?? old?.prompt ?? "",
+					when: params.when ?? old?.when ?? "",
+					files: params.change_files ?? old?.files ?? false,
+					commands: params.run_commands ?? old?.commands ?? false,
+					hosts: params.hosts?.join(", ") ?? old?.hosts ?? "",
+					calls: params.calls?.join("\n") ?? old?.calls,
+					model: params.model ?? old?.model,
+					cwd: params.cwd ?? old?.cwd,
+					minutes: String(params.minutes ?? old?.minutes),
+					tools: String(params.tool_calls ?? old?.tools),
+					catchUp: params.catch_up ?? old?.catchUp ?? "report",
 				};
-				if (!(await confirmAndInstall(ctx, task, next, t("The agent proposes a scheduled task."), { signal })))
+				const made = await draft(systemd, launcher, ctx, form);
+				if ("error" in made) throw new Error(made.error);
+				const { task, next, previous } = made;
+				if (
+					!(await confirmAndInstall(
+						ctx,
+						task,
+						next,
+						t("The agent proposes a scheduled task."),
+						{ signal },
+						previous,
+					))
+				)
 					throw new Error(
-						"The user did not create the task. Nothing was written. Do not propose it again unless asked.",
+						"The user did not create or update the task. Nothing was written. Do not propose it again unless asked.",
 					);
-				const text = `Scheduled task ${task.id} created; it runs ${next.normalized}, next at ${next.at.toISOString()}.`;
+				const text = `Scheduled task ${task.id} ${previous ? "updated" : "created"}; it runs ${next.normalized}, next at ${next.at.toISOString()}.`;
 				return { content: [{ type: "text", text }], details: { id: task.id } };
 			},
 		});
 
 		pi.registerCommand("schedule", {
-			description: t("Scheduled tasks: create, pause or remove"),
+			description: t("Scheduled tasks: create, edit, review permissions, pause or remove"),
 			handler: async (_args, ctx) => {
 				if (!hasInteractiveClient(ctx)) {
 					ctx.ui.notify(t("/schedule needs the interactive terminal."), "warning");
@@ -590,7 +796,11 @@ export function scheduleCommand(systemd: SystemdUser, launcher: PrismLauncher = 
 				}
 				const tasks = listScheduledTasks();
 				const add = t("New scheduled task");
-				const labels = tasks.map((task) => `${task.id} · ${visibleText(task.onCalendar)}`);
+				const labels = tasks.map((task) =>
+					[task.id, task.title && visibleText(task.title), visibleText(task.onCalendar)]
+						.filter(Boolean)
+						.join(" · "),
+				);
 				const choice = await ctx.ui.select(t("Scheduled tasks"), [add, ...labels]);
 				if (choice === add) await create(ctx);
 				else if (choice !== undefined) {

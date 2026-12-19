@@ -541,12 +541,20 @@ export async function serveDbus(
 			step();
 		});
 	};
+	let clientEnded = false;
+	let finished = false;
+	const finishIfDone = () => {
+		if (finished || !clientEnded || commandFull || pending.size > 0) return;
+		finished = true;
+		bus?.socket.destroy();
+		stream.end();
+	};
 	// Whole messages only, once the command has its name: Prism's replies go between two of the bus's.
 	const relay = () => {
 		while (greeted && !commandFull) {
 			// ListUnits can exceed the command limit; D-Bus itself caps messages at 128 MiB.
 			const length = messageLength(incoming);
-			if (length === undefined || incoming.length < length) return;
+			if (length === undefined || incoming.length < length) break;
 			const message = incoming.subarray(0, length);
 			incoming = incoming.subarray(length);
 			const header = parseHeader(message, 128 * 1024 * 1024);
@@ -600,11 +608,14 @@ export async function serveDbus(
 			)
 				toCommand(message);
 		}
+		finishIfDone();
 	};
 	if (bus) {
 		const socket = bus.socket;
 		socket.on("error", () => stream.destroy());
-		socket.on("close", () => stream.destroy());
+		socket.on("close", () => {
+			if (!finished) stream.destroy();
+		});
 		stream.on("close", () => socket.destroy());
 		socket.on("data", (chunk: Buffer) => {
 			incoming = Buffer.concat([incoming, chunk]);
@@ -616,9 +627,9 @@ export async function serveDbus(
 	function step() {
 		while (!commandFull && !busFull) {
 			const header = parseHeader(buffered);
-			if (header === undefined) return;
+			if (header === undefined) break;
 			if (typeof header === "string") return void stream.destroy();
-			if (buffered.length < header.length) return;
+			if (buffered.length < header.length) break;
 			const message = buffered.subarray(0, header.length);
 			buffered = buffered.subarray(header.length);
 			if (header.type === 1 && header.destination === BUS && header.interface === BUS && header.member === "Hello") {
@@ -681,7 +692,12 @@ export async function serveDbus(
 			// A reply the command does not wait for, or a signal: dropped.
 			else if (header.type === 1 && (header.flags & 1) === 0) toCommand(refuse(header, serial++, why));
 		}
+		finishIfDone();
 	}
+	stream.on("end", () => {
+		clientEnded = true;
+		finishIfDone();
+	});
 	stream.on("data", (chunk: Buffer) => {
 		buffered = Buffer.concat([buffered, chunk]);
 		step();

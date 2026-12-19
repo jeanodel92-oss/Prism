@@ -144,10 +144,12 @@ import {
 	type ToolNetworkRequest,
 	webFetchDestinations,
 } from "./sandbox/tool-network.ts";
-import { noteScheduledRun, readScheduledTask, SCHEDULED_FLAG } from "./scheduled-tasks.ts";
+import { noteScheduledRun, readScheduledTask, SCHEDULED_FLAG, scheduledCall } from "./scheduled-tasks.ts";
 import { approveScopeNative } from "./scope-native.ts";
 import { setProtectedSearch } from "./search-protected.ts";
 import { writeFileAtomicSync } from "./secrets/atomic-write.ts";
+import { knownSecrets } from "./secrets/env.ts";
+import { maskText } from "./secrets/mask.ts";
 import { type PermissionScope, type PermissionSettingsDeps, permissionsSection } from "./settings-permissions.ts";
 import { openSettings, type SettingsSection, setSettingsSection, settingsSections } from "./settings-sections.ts";
 import { expandGlob } from "./shell-glob.ts";
@@ -3922,6 +3924,7 @@ async function askHost(
 		return "scope";
 	}
 	if (scope?.away) {
+		noteScheduledRun({ denied: `host ${host.toLowerCase()}` });
 		scope.refused.add(refusal);
 		scope.blocked.push({ what, why: "away" });
 		return "scope";
@@ -4184,6 +4187,7 @@ export default function (pi: ExtensionAPI) {
 	let scope: TaskScope | undefined;
 	/** fork.9 (CAP-01): the scheduled task this unattended run carries out, from `--scheduled`. */
 	let scheduledId: string | undefined;
+	let scheduledCalls: string[] = [];
 	/** Background commands started under a scope: they keep its network until its time is up. */
 	const heldScopes = new Map<string, TaskScope>();
 	const liveScope = (): TaskScope | undefined => (scope && scope.until > Date.now() ? scope : undefined);
@@ -4533,6 +4537,7 @@ export default function (pi: ExtensionAPI) {
 			scheduledId = scheduledFlag;
 			noteScheduledRun({ session: ctx.sessionManager.getSessionFile() });
 			const task = readScheduledTask(scheduledFlag);
+			scheduledCalls = task?.calls ?? [];
 			state.mode = "ask";
 			startScope(ctx, { operations: task?.operations ?? [], minutes: task?.budget.minutes ?? 1, away: true }, true);
 		}
@@ -4601,6 +4606,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName !== "bash" && event.toolName !== "background") return;
+		const refusals = hostPolicy.refusalsOf(event.toolCallId);
 		hostPolicy.forgetCall(event.toolCallId);
 		// fork: the user hears of such a repository too, not only the model.
 		const repositories = takeUnseenRepositories();
@@ -4616,7 +4622,7 @@ export default function (pi: ExtensionAPI) {
 		if (!sandbox) return;
 		const output = event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 		const notes = [
-			networkRefusalNote(hostPolicy.refusalsOf(event.toolCallId)),
+			networkRefusalNote(refusals),
 			sandboxResultNote(
 				`${String(event.input.command ?? "")}\n${output}`,
 				(event.toolName === "bash" ? takeSandboxLayout(sandbox, event.toolCallId) : undefined) ??
@@ -4825,7 +4831,9 @@ export default function (pi: ExtensionAPI) {
 				tier: "ask",
 				reason: "Scheduled run: only the task's own scope applies, not allow rules.",
 			};
-		const emitDecision = (result: PermissionDecisionFact["decision"], reason: string) =>
+		const emitDecision = (result: PermissionDecisionFact["decision"], reason: string) => {
+			if (scheduledId && result === "blocked" && !reportedByScope)
+				noteScheduledRun({ refused: `Blocked: ${visibleText(tool)}` });
 			emitPermissionDecision({
 				sessionId: ctx.sessionManager.getSessionId(),
 				toolCallId: event.toolCallId,
@@ -4833,9 +4841,11 @@ export default function (pi: ExtensionAPI) {
 				decision: result,
 				reason,
 			});
+		};
 
 		// fork: a background command started under a task scope keeps its hosts until its time is up.
 		let task = liveScope();
+		let reportedByScope = false;
 		// call-only approval, before allow rules or a task scope can let an install run.
 		if (
 			state.mode !== "unrestricted" &&
@@ -4955,12 +4965,48 @@ export default function (pi: ExtensionAPI) {
 		const refusalKey = decision.suggestedRule
 			? `rule ${decision.suggestedRule}`
 			: `call ${tool} ${JSON.stringify(input)}`;
+		if (scheduledId && !task) {
+			const reason = "This scheduled run's permissions have ended. Check its time limit in /schedule.";
+			emitDecision("blocked", reason);
+			noteScheduledRun({ refused: reason });
+			return { block: true, reason };
+		}
 		if (task) {
+			// Never log a search query, file contents, browser input or credentials as a permission.
+			let call: string | undefined;
+			if (scheduledId && decision.tier === "ask" && !excluded) {
+				if (tool === "browser" && typeof input.action === "string") {
+					call = `browser ${input.action}`;
+					if (input.action === "open" || input.action === "navigate") {
+						const url = typeof input.url === "string" ? URL.parse(input.url) : null;
+						if (!url || !["http:", "https:"].includes(url.protocol)) call = undefined;
+					}
+				} else if ((tool === "write" || tool === "edit") && typeof input.path === "string") {
+					const path = realPath(toolPath(tool, input.path, ctx.cwd));
+					if (within(path, realPath(ctx.cwd))) call = `${tool} ${path}`;
+				} else if (isShellCall(tool, input) && typeof input.command === "string" && sandbox) {
+					if (isExcludedCommand(input.command, sandbox.settings.excludedCommands)) excluded = true;
+					else if (!unseenCodeReason(input.command)) call = `${tool} ${input.command}`;
+				}
+				if (
+					call &&
+					(!scheduledCall.test(call) ||
+						call.trim() !== call ||
+						call.length > 1024 ||
+						maskText(call, knownSecrets()) !== call)
+				)
+					call = undefined;
+			}
 			const covered =
 				decision.tier === "ask" && !excluded
-					? (scopeCovers(task, tool, input, ctx.cwd, cfg, sandbox !== undefined) ??
-						// fork.9 (CAP-01): a scheduled task given hosts may use the web tools; each destination, or the
-						// search provider, is then checked against those hosts alone (TOOL_NETWORK_EVENT).
+					? ((call && scheduledCalls.includes(call) ? call : undefined) ??
+						scopeCovers(task, tool, input, ctx.cwd, cfg, sandbox !== undefined) ??
+						// The built-in search provider gate also names the host to approve when the list is empty.
+						(scheduledId &&
+						tool === "web_search" &&
+						pi.getAllTools().find((info) => info.name === tool)?.sourceInfo.source === "builtin"
+							? "Check the search provider against this task's hosts"
+							: undefined) ??
 						(scheduledId && (tool === "web_fetch" || tool === "web_search")
 							? task.operations.find((operation) => operation.hosts.length > 0)?.what
 							: undefined))
@@ -4971,7 +5017,20 @@ export default function (pi: ExtensionAPI) {
 				holdScope();
 				return undefined;
 			}
-			const shown = decision.suggestedRule ? ruleIntent(decision.suggestedRule, ctx.cwd) : decision.target || tool;
+			const shown = scheduledId
+				? (call ?? tool)
+				: decision.suggestedRule
+					? ruleIntent(decision.suggestedRule, ctx.cwd)
+					: decision.target || tool;
+			if (call) noteScheduledRun({ denied: call });
+			reportedByScope = task.away;
+			if (scheduledId && tool === "web_fetch" && decision.tier === "ask") {
+				for (const value of Array.isArray(input.urls) ? input.urls : [input.urls]) {
+					const url = typeof value === "string" ? URL.parse(value) : null;
+					if (url && ["https:", "http:"].includes(url.protocol))
+						noteScheduledRun({ denied: `host ${destinationName(url)}` });
+				}
+			}
 			if (task.refused.has(refusalKey) || scopeRefused(task, tool, input, ctx.cwd, cfg)) {
 				task.blocked.push({ what: shown, why: "again" });
 				const reason =
@@ -4982,8 +5041,9 @@ export default function (pi: ExtensionAPI) {
 			if (task.away) {
 				task.refused.add(refusalKey);
 				task.blocked.push({ what: shown, why: "away" });
-				const reason =
-					"Action blocked: outside the task scope the user approved, and the user is away, so nobody can allow it now. This is intended. Do not retry it or a variant of it; continue without it, and say at the end what is left and which permission it needs.";
+				const reason = scheduledId
+					? `Blocked by scheduled task ${scheduledId}: ${shown} while the user is away. ${call ? "The user can approve this in /schedule for future runs." : "Check the task permissions in /schedule. Dangerous calls require an interactive session."} Continue without it and report what is missing.`
+					: "Action blocked: outside the task scope the user approved, and the user is away, so nobody can allow it now. This is intended. Do not retry it or a variant of it; continue without it, and say at the end what is left and which permission it needs.";
 				emitDecision("blocked", reason);
 				return { block: true, reason };
 			}
@@ -5298,9 +5358,13 @@ export default function (pi: ExtensionAPI) {
 	// The task is one run of the agent: its end ends the scope.
 	pi.on("agent_end", (_event, ctx) => {
 		agentRunning = false;
-		if (scope?.running) endScope(ctx);
+		if (!scheduledId && scope?.running) endScope(ctx);
 		browserRequestSites.clear();
 		browserRequestEverySite = false;
+	});
+	// agent_end also fires before an automatic retry. Keep the original deadline across attempts.
+	pi.on("agent_settled", (_event, ctx) => {
+		if (scheduledId && scope?.running) endScope(ctx);
 	});
 
 	/** The approval screen; only the user's answer on it starts a scope. */
@@ -5529,12 +5593,16 @@ export default function (pi: ExtensionAPI) {
 				),
 			provider: (url) => {
 				const name = destinationName(url);
-				if (isDenied(name, readSandboxSettings().network))
+				if (isDenied(name, readSandboxSettings().network)) {
+					if (scheduledId) noteScheduledRun({ refused: `Blocked by network settings: ${name}` });
 					return `Refused by Prism's network permissions: ${name} is blocked. Nothing was sent.`;
+				}
 				// fork.9 (CAP-01): unattended, the provider is a destination like any other: in the scope, or refused.
 				const task = liveScope();
-				if (scheduledId && !task?.operations.some((operation) => matchesHost(name, operation.hosts)))
+				if (scheduledId && !task?.operations.some((operation) => matchesHost(name, operation.hosts))) {
+					noteScheduledRun({ refused: `Blocked: web_search · ${name}`, denied: `host ${name}` });
 					return `Refused: ${name} is not among the hosts this scheduled task may reach. Nothing was sent.`;
+				}
 				return undefined;
 			},
 			close: () => {

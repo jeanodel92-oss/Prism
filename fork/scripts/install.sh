@@ -346,7 +346,7 @@ offer_command() {
 		printf '%srun it now? [y/N] ' "${PRISM_SAY_PREFIX-prism-install: }" >&2
 		read -r answer </dev/tty || answer=
 		case "$answer" in
-		y | Y | yes | o | O | oui) $1 || say "the command failed; run it yourself: $1" ;;
+		y | Y | yes | o | O | oui) $1 </dev/tty || say "the command failed; run it yourself: $1" ;;
 		esac
 	fi
 }

@@ -37,6 +37,7 @@ import {
 	runHostCommand,
 	type ScheduledTask,
 	type SystemdUser,
+	scheduledInvocation,
 	scheduledUnits,
 	setTaskPaused,
 	unitName,
@@ -102,6 +103,21 @@ describe("fork: scheduled tasks", () => {
 	});
 
 	describe("the units", () => {
+		it("keeps the installed launcher across upgrades only for the current release", () => {
+			const dir = join(root, "versions", "release");
+			const node = join(dir, "node/bin/node");
+			mkdirSync(dirname(node), { recursive: true });
+			writeFileSync(node, "");
+			writeFileSync(join(dir, "prism"), "");
+			symlinkSync(dir, join(root, "current"));
+			expect(scheduledInvocation("nightly", node)).toEqual({
+				command: join(root, "current/prism"),
+				args: ["--scheduled", "nightly"],
+			});
+			expect(scheduledInvocation("nightly", join(root, "versions/other/node/bin/node")).command).not.toBe(
+				join(root, "current/prism"),
+			);
+		});
 		it("start Prism with --scheduled only, once, without restart, and catch up through Persistent", async () => {
 			const { service, timer } = scheduledUnits(task({ cwd: "/home/u/50% $HOME" }), {
 				command: "/usr/bin/node",
@@ -308,7 +324,9 @@ describe("fork: scheduled tasks", () => {
 			...systemd,
 			systemctl: async (args) => {
 				systemd.calls.push(args);
-				return args.join(" ").startsWith(step) ? { ok: false, output: `${step} failed` } : { ok: true, output: "" };
+				return args.join(" ").startsWith(step)
+					? { ok: false, output: `${step} failed` }
+					: { ok: true, output: args[0] === "is-enabled" ? "enabled" : "" };
 			},
 		});
 		const units = () => join(root, "units");
@@ -366,6 +384,40 @@ describe("fork: scheduled tasks", () => {
 		});
 		// two dialogs opened before the first creation. The second
 		// replaced the first task, and when its installation failed, its undoing removed the first task's files.
+		it("updates both units, preserves paused timers and history, and restores a failed edit", async () => {
+			const initial = task();
+			await installTask(initial, systemd, undefined, installed);
+			recordRun(initial.id, { at: initial.createdAt, outcome: "finished" });
+			const changed = task({ onCalendar: "weekly", budget: { minutes: 15, tools: 25 } });
+			await expect(installTask(changed, failing("daemon-reload"), undefined, installed, initial)).rejects.toThrow(
+				"daemon-reload failed",
+			);
+			expect(readScheduledTask(initial.id)).toEqual(initial);
+			const timer = join(systemd.unitDir(), unitName(initial.id, "timer"));
+			expect(readFileSync(timer, "utf8")).toContain(initial.onCalendar);
+			const calls: string[][] = [];
+			await installTask(
+				changed,
+				{
+					...systemd,
+					systemctl: async (args) => {
+						calls.push(args);
+						return { ok: args[0] !== "is-enabled", output: "disabled" };
+					},
+				},
+				undefined,
+				installed,
+				initial,
+			);
+			expect(calls.map(([command]) => command)).toEqual(["is-enabled", "daemon-reload"]);
+			expect(readFileSync(timer, "utf8")).toContain("weekly");
+			expect(readFileSync(join(systemd.unitDir(), unitName(initial.id, "service")), "utf8")).toContain(
+				"TimeoutStartSec=20min",
+			);
+			expect(lastRuns(initial.id)).toHaveLength(1);
+			await expect(installTask(initial, systemd, undefined, installed, initial)).rejects.toThrow("changed");
+			expect(readScheduledTask(initial.id)).toEqual(changed);
+		});
 		it("refuses a name another task took since the question, and leaves that task whole", async () => {
 			await installTask(task({ prompt: "First" }), systemd, undefined, installed);
 			recordRun("nightly", { at: "2026-10-28T03:00:00.000Z", outcome: "finished" });
@@ -474,12 +526,23 @@ describe("fork: scheduled tasks", () => {
 		let bus: EventBus;
 		async function start() {
 			const harness = await createHarness({
+				settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 } },
 				extensionFactories: [
 					{ name: "permissions", factory: permissionsExtension },
 					{
 						name: "probe",
 						factory: (pi) => {
 							bus = pi.events;
+							pi.registerTool({
+								name: "browser",
+								label: "Browser",
+								permissions: ["network", "computer"],
+								description: "Probe browser permissions without contacting a browser",
+								parameters: Type.Object({ action: Type.String(), text: Type.Optional(Type.String()) }),
+								async execute() {
+									return { content: [{ type: "text", text: "allowed" }], details: {} };
+								},
+							});
 							// A stand-in for the real web_fetch: the same declaration and gate, no request sent.
 							pi.registerTool({
 								name: "web_fetch",
@@ -507,6 +570,33 @@ describe("fork: scheduled tasks", () => {
 			await harness.session.extensionRunner.emit({ type: "session_start", reason: "startup" });
 			return harness;
 		}
+		it("records browser tabs without page data and allows only the approved action next time", async () => {
+			const initial = task();
+			await installTask(initial, systemd, undefined, installed);
+			beginScheduledRun("nightly", undefined, false);
+			const first = await start();
+			const tabs = fauxAssistantMessage(fauxToolCall("browser", { action: "tabs" }), { stopReason: "toolUse" });
+			first.setResponses([tabs, fauxAssistantMessage("done")]);
+			await first.session.prompt("go");
+			expect(getToolResult(first, "browser").isError).toBe(true);
+			endScheduledRun(0, () => {});
+			const denied = lastRuns("nightly")[0].denied;
+			expect(denied).toEqual(["browser tabs"]);
+			await installTask({ ...initial, calls: denied }, systemd, undefined, installed, initial);
+			const second = await start();
+			beginScheduledRun("nightly", undefined, false);
+			second.setResponses([
+				tabs,
+				fauxAssistantMessage(fauxToolCall("browser", { action: "type", text: "private text" }), {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("done"),
+			]);
+			await second.session.prompt("go");
+			endScheduledRun(0, () => {});
+			expect(second.eventsOfType("tool_execution_end").map((event) => event.isError)).toEqual([false, true]);
+			expect(JSON.stringify(lastRuns("nightly"))).not.toContain("private text");
+		});
 		it("does what the scope covers, refuses the rest without asking, even with an allow rule, and logs it", async () => {
 			writeScheduledTask(task({ cwd: "/" }));
 			writeFileSync(join(agentDir, "permissions.json"), JSON.stringify({ allow: ["bash(rm *)"] }));
@@ -606,10 +696,16 @@ describe("fork: scheduled tasks", () => {
 				expect(await check(`curl ${url}`, url), url).toBeDefined();
 				expect(await check(`web_fetch ${url}`, url), url).toBeDefined();
 			}
+			beginScheduledRun("nightly", undefined, false);
 			const request: ToolNetworkRequest = { toolCallId: "search", command: "web_search q" };
 			bus.emit(TOOL_NETWORK_EVENT, request);
 			expect(request.gate?.provider(new URL("https://api.exa.ai/search"))).toBeDefined();
 			expect(request.gate?.provider(new URL("https://api.example.com/search"))).toBeUndefined();
+			endScheduledRun(0, () => {});
+			expect(lastRuns("nightly")[0]).toMatchObject({
+				denied: ["host api.exa.ai"],
+				detail: expect.stringContaining("api.exa.ai"),
+			});
 		});
 		it("lets the web tools reach its hosts only, and refuses them to a task given no host", async () => {
 			const scoped = task({
@@ -618,6 +714,7 @@ describe("fork: scheduled tasks", () => {
 			writeScheduledTask(scoped);
 			const harness = await start();
 			harness.setResponses([
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
 				fauxAssistantMessage(
 					[
 						fauxToolCall("web_fetch", { urls: "https://api.example.com/status" }),
@@ -722,7 +819,11 @@ describe("fork: scheduled tasks", () => {
 			minutes: 10,
 			tool_calls: 30,
 		};
-		async function start(mode: "tui" | "print", answer?: string) {
+		async function start(
+			mode: "tui" | "print",
+			answer?: string,
+			params: Parameters<typeof fauxToolCall>[1] = proposal,
+		) {
 			const harness = await createHarness({
 				extensionFactories: [
 					{ name: "permissions", factory: permissionsExtension },
@@ -741,7 +842,7 @@ describe("fork: scheduled tasks", () => {
 				}),
 			});
 			harness.setResponses([
-				fauxAssistantMessage(fauxToolCall("propose_scheduled_task", proposal), { stopReason: "toolUse" }),
+				fauxAssistantMessage(fauxToolCall("propose_scheduled_task", params), { stopReason: "toolUse" }),
 				fauxAssistantMessage("ok"),
 			]);
 			await harness.session.prompt("run the tests every night");
@@ -772,6 +873,17 @@ describe("fork: scheduled tasks", () => {
 			},
 		);
 		// a client answering after the turn was cancelled installed the task.
+		it.skipIf(!hasSystemdAnalyze)("changes only the proposed fields and only with confirmation", async () => {
+			const initial = task();
+			await installTask(initial, systemd, undefined, installed);
+			const params = { name: initial.id, edit: true, calls: ["browser tabs"], when: "hourly" };
+			const declined = await start("tui", "Cancel", params);
+			expect(declined.titles[0]).toContain("browser tabs");
+			expect(readScheduledTask(initial.id)).toEqual(initial);
+			const accepted = await start("tui", "Save changes", params);
+			expect(accepted.result.isError).not.toBe(true);
+			expect(readScheduledTask(initial.id)).toEqual({ ...initial, calls: ["browser tabs"], onCalendar: "hourly" });
+		});
 		it("installs nothing when the user confirms after the turn was cancelled", async () => {
 			const harness = await createHarness({
 				extensionFactories: [

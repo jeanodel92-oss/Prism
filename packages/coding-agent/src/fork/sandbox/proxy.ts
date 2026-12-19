@@ -243,6 +243,9 @@ export class HostPolicy {
 	forgetCall(toolCallId: string): void {
 		this.callGrants.delete(toolCallId);
 		this.callRefusals.delete(toolCallId);
+		for (let i = this.refusals.length - 1; i >= 0; i--) {
+			if (this.refusals[i]?.toolCallId === toolCallId) this.refusals.splice(i, 1);
+		}
 	}
 
 	/** The hosts refused to a tool call's command, oldest first. */

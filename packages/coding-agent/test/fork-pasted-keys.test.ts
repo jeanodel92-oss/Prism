@@ -8,10 +8,12 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
+import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import permissionsExtension from "../src/fork/permissions.ts";
 import { forgetConversationSecrets, knownSecrets, rememberConversationSecret } from "../src/fork/secrets/env.ts";
 import secretsExtension from "../src/fork/secrets/extension.ts";
 import { pastedKeys } from "../src/fork/secrets/pasted-keys.ts";
+import { toJsonEvent } from "../src/modes/json-event.ts";
 import { createHarness, createTestUiContext, getToolResult, getUserTexts, type Harness } from "./suite/harness.ts";
 
 const DEEPSEEK = "sk-0123456789abcdef0123456789abcdef";
@@ -195,10 +197,36 @@ describe("fork: a key typed into a message", () => {
 			const { harness } = await start();
 			await harness.session.prompt("salut, sk-learn est une bibliothèque");
 			harness.setResponses([fauxAssistantMessage("ok")]);
-			// The stored key is masked at the model and session boundaries (fork-secrets-boundaries.test.ts).
 			await harness.session.prompt(`la clé stockée : ${STORED}`);
 			expect(asked).toEqual([]);
 			expect(getUserTexts(harness)).toHaveLength(2);
+			// A known key bypasses the question. The RPC client receives events before the session is saved.
+			for (const type of ["message_start", "message_end", "agent_end"] as const) {
+				const wire = harness.eventsOfType(type).map((event) => toJsonEvent(event));
+				expect(JSON.stringify(wire)).toContain("[secret hidden: auth.json canary]");
+				expect(JSON.stringify(wire)).not.toContain(STORED);
+			}
+			const queued = toJsonEvent({ type: "queue_update", steering: [STORED], followUp: [STORED] });
+			expect(JSON.stringify(queued)).not.toContain(STORED);
+		});
+
+		it("masks a known key assembled inside a script in nested events and the parent result", async () => {
+			const harness = await createHarness({
+				initialActiveToolNames: ["codemode", "read"],
+				extensionFactories: [createCodemodeExtension({ models: false }), secretsExtension],
+			});
+			harnesses.push(harness);
+			const code = `await tools.read({ path: "${STORED.slice(0, 12)}" + "${STORED.slice(12)}" });`;
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" }),
+				fauxAssistantMessage("ok"),
+			]);
+			await harness.session.prompt("read the missing file");
+			const label = "[secret hidden: auth.json canary]";
+			const start = harness.eventsOfType("tool_execution_start").find((event) => event.toolName === "read");
+			expect(start?.args).toEqual({ path: label });
+			expect(getToolResult(harness, "codemode").nestedCalls?.calls[0]?.arguments).toEqual({ path: label });
+			expect(JSON.stringify(harness.events.map((event) => toJsonEvent(event)))).not.toContain(STORED);
 		});
 
 		it("sends the message unchanged without a UI to ask in (print mode)", async () => {

@@ -1,5 +1,7 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "../core/agent-session.ts";
+import { knownSecrets } from "../fork/secrets/env.ts";
+import { maskValue } from "../fork/secrets/mask.ts";
 
 type WithoutPartial<T> = T extends { partial: unknown } ? Omit<T, "partial"> : T;
 
@@ -46,6 +48,14 @@ function toJsonAssistantMessageEvent(
 export function toJsonEvent(event: MessageUpdateEvent): JsonMessageUpdateEvent;
 export function toJsonEvent(event: AgentSessionEvent): JsonAgentSessionEvent;
 export function toJsonEvent(event: AgentSessionEvent): JsonAgentSessionEvent {
+	// fork: live events can echo a known key before the session masks the user's message.
+	if (
+		event.type === "queue_update" ||
+		event.type === "agent_end" ||
+		((event.type === "message_start" || event.type === "message_end") && event.message.role === "user")
+	) {
+		return maskValue(event, knownSecrets());
+	}
 	if (event.type !== "message_update") {
 		return event;
 	}

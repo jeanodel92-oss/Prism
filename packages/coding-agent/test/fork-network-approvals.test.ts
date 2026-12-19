@@ -12,7 +12,7 @@ import { emitSessionShutdownEvent } from "../src/core/extensions/runner.ts";
 import permissionsExtension, { exportSessionGrants, importSessionGrants } from "../src/fork/permissions.ts";
 import { readProjectGrants, removeProjectRule, watchProjectGrants } from "../src/fork/project-permissions.ts";
 import { readSandboxSettings } from "../src/fork/sandbox/layout.ts";
-import { serveProxyStream } from "../src/fork/sandbox/proxy.ts";
+import { HostPolicy, serveProxyStream } from "../src/fork/sandbox/proxy.ts";
 import * as runtime from "../src/fork/sandbox/runtime.ts";
 import { toolNetworkGate } from "../src/fork/sandbox/tool-network.ts";
 import { createHarness, createTestUiContext, type Harness } from "./suite/harness.ts";
@@ -349,5 +349,22 @@ describe("fork: network approvals D14–D16", () => {
 		]);
 		await vi.waitFor(() => expect(tunnel.socket.destroyed).toBe(true));
 		expect((await connectTo()).head).toContain("403 Forbidden");
+	});
+
+	it("consumes per-call network refusals so reused tool call ids do not inherit stale refusal notes", () => {
+		const policy = new HostPolicy(() => ({ allow: [], deny: ["blocked.example"], askNewHosts: false }), undefined);
+		const first = policy.open({ toolCallId: "call_0_0", command: "curl http://blocked.example/" });
+		expect(first.allowsNow("blocked.example")).toBe(false);
+		policy.record({ host: "blocked.example", why: "blocked", toolCallId: "call_0_0" });
+		first.close();
+
+		// Consuming refusals for the first call returns its refusal once.
+		expect(policy.refusalsOf("call_0_0").map((r) => r.host)).toEqual(["blocked.example"]);
+		policy.forgetCall("call_0_0");
+
+		// A later command that reuses call_0_0 without network activity must not inherit the first call's refusal.
+		const second = policy.open({ toolCallId: "call_0_0", command: "printf ok" });
+		second.close();
+		expect(policy.refusalsOf("call_0_0")).toEqual([]);
 	});
 });

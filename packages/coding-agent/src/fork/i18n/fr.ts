@@ -2601,6 +2601,28 @@ export const FR: Record<string, string> = {
 	"Let sandboxed commands read only service state fields over D-Bus (systemctl status, is-active, list-units, show -p ActiveState), without reading configuration or environment, or starting, stopping or changing services.":
 		"Laisser les commandes dans la sandbox lire uniquement les champs d'état des services par D-Bus (systemctl status, is-active, list-units, show -p ActiveState), sans lire leur configuration ni leur environnement, ni démarrer, arrêter ou modifier les services.",
 	"Create this scheduled task?": "Créer cette tâche planifiée ?",
+	"Save changes to {0} for future runs?": "Enregistrer les modifications de {0} pour les prochains passages ?",
+	"Browser actions use your signed-in browser in tabs opened by this task.":
+		"La tâche utilise votre navigateur avec vos comptes connectés, dans les onglets qu’elle ouvre.",
+	"Edit task": "Modifier la tâche",
+	"Display name": "Nom affiché",
+	"Use a single line of up to 100 characters.": "Utilisez une ligne de 100 caractères au maximum.",
+	"Save changes": "Enregistrer les modifications",
+	"Scheduled task updated.": "Tâche planifiée modifiée.",
+	"Model (provider/id, empty for default)": "Modèle (fournisseur/id, vide pour le modèle par défaut)",
+	"One per line. Use browser tabs, open, navigate, snapshot, screenshot, scroll, wait or close with the browser prefix. Use bash or background with a command, write or edit with an absolute path.":
+		"Un appel par ligne. Écrivez browser suivi de tabs, open, navigate, snapshot, screenshot, scroll, wait ou close. Pour une commande, utilisez bash ou background. Pour un chemin absolu, utilisez write ou edit.",
+	"Allowed calls": "Appels autorisés",
+	"Refused calls · review for future runs": "Appels refusés · autorisations pour les prochains passages",
+	"Review permission": "Examiner l’autorisation",
+	"Invalid permission. Use one supported call per line.":
+		"Autorisation invalide. Indiquez un appel pris en charge par ligne.",
+	"This task is running or being edited. Try again later.":
+		"Cette tâche est en cours d’exécution ou de modification. Réessayez plus tard.",
+	"The task changed. Reopen it before editing.": "La tâche a changé. Rouvrez-la avant de la modifier.",
+	"Cannot determine whether the timer is paused.": "Impossible de déterminer si la tâche est en pause.",
+	"Choose an existing folder by its absolute path.": "Indiquez le chemin absolu d’un dossier existant.",
+	"Use provider/model or leave the model empty.": "Utilisez fournisseur/modèle ou laissez le modèle vide.",
 	"Task:": "Tâche :",
 	"When:": "Quand :",
 	"next run:": "prochain passage :",
@@ -2652,7 +2674,8 @@ export const FR: Record<string, string> = {
 	"Remove the task and its units": "Supprimer la tâche et ses unités",
 	"Remove scheduled task {0}?": "Supprimer la tâche planifiée {0} ?",
 	"Scheduled task {0} removed.": "Tâche planifiée {0} supprimée.",
-	"Scheduled tasks: create, pause or remove": "Tâches planifiées : créer, mettre en pause ou supprimer",
+	"Scheduled tasks: create, edit, review permissions, pause or remove":
+		"Tâches planifiées · créer, modifier, revoir les autorisations, mettre en pause ou supprimer",
 	"/schedule needs the interactive terminal.": "/schedule a besoin du terminal interactif.",
 	"New scheduled task": "Nouvelle tâche planifiée",
 	"Scheduled tasks": "Tâches planifiées",

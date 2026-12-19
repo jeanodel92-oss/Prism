@@ -1253,7 +1253,11 @@ export class ExtensionRunner {
 		const ctx = this.createContext();
 		let result: ToolCallEventResult | undefined;
 
-		for (const { handlers } of snapshotEventHandlers(this.extensions, "tool_call")) {
+		// Built-ins load before inline permission checks. Only snapshot paths once all gates have passed.
+		const calls = snapshotEventHandlers(this.extensions, "tool_call");
+		const checkpoints = calls.findIndex(({ ext }) => ext.path === "builtin:checkpoints");
+		if (checkpoints !== -1) calls.push(...calls.splice(checkpoints, 1));
+		for (const { handlers } of calls) {
 			for (const handler of handlers) {
 				const handlerResult = await handler(event, ctx);
 

@@ -7,7 +7,7 @@
  * sees them. The `/files` panel shows them in its "Produced" tab (`file-browser.ts`).
  */
 import { lstatSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "../core/extensions/types.ts";
 import type { SessionEntry } from "../core/session-manager.ts";
 import { resolveToCwd } from "../core/tools/path-utils.ts";
@@ -51,11 +51,13 @@ function isProducedFile(value: unknown): value is ProducedFile {
 	);
 }
 
-/** The regular file's size and time, or undefined when there is no regular file there. */
-function stamp(path: string): { size: number; mtimeMs: number } | undefined {
+/** The regular file's (or bash-created symlink's) size and time, or undefined when absent. */
+function stamp(path: string, allowSymlink = false): { size: number; mtimeMs: number } | undefined {
 	try {
 		const stat = lstatSync(path);
-		return stat.isFile() ? { size: stat.size, mtimeMs: stat.mtimeMs } : undefined;
+		return stat.isFile() || (allowSymlink && stat.isSymbolicLink())
+			? { size: stat.size, mtimeMs: stat.mtimeMs }
+			: undefined;
 	} catch {
 		return undefined;
 	}
@@ -63,7 +65,7 @@ function stamp(path: string): { size: number; mtimeMs: number } | undefined {
 
 /** Whether the file is still there as it was produced. */
 export function producedState(file: ProducedFile): ProducedState {
-	const now = stamp(realPath(file.path));
+	const now = file.source === "bash" ? stamp(file.path, true) : stamp(realPath(file.path));
 	if (!now) return "absent";
 	if (file.size === undefined || file.mtimeMs === undefined) return "present";
 	return now.size === file.size && now.mtimeMs === file.mtimeMs ? "present" : "changed";
@@ -89,8 +91,9 @@ export function trackProducedFiles(pi: ExtensionAPI): (ctx: ExtensionContext) =>
 
 	const record = (written: string, source: ProducedSource, extra: Pick<ProducedFile, "change" | "undoable"> = {}) => {
 		// fork: write and edit follow a final link; the file produced is its target.
-		const path = realPath(written);
-		const now = stamp(path);
+		// For bash commands, keep the link's own path so creating/deleting a symlink never attributes creation to its target.
+		const path = source === "bash" ? join(realPath(dirname(written)), basename(written)) : realPath(written);
+		const now = stamp(path, source === "bash");
 		// A file a command deleted is recorded without its size and time.
 		if (!now && extra.change !== "deleted") return;
 		pending.push({ path, source, at: Date.now(), ...now, ...extra });

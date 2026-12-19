@@ -724,6 +724,21 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			if (rawMetadata && !output.errorMessage.includes(String(rawMetadata))) {
 				output.errorMessage += `\n${rawMetadata}`;
 			}
+			// A gateway can echo credentials in the response body or in appended metadata.
+			const secrets = new Set([options?.apiKey]);
+			for (const headers of [model.headers, options?.headers]) {
+				for (const [name, value] of Object.entries(headers ?? {})) {
+					if (value && /^(authorization|cf-aig-authorization|x-api-key|api-key)$/i.test(name)) {
+						secrets.add(value.trim().replace(/^(Bearer|Basic)\s+/i, ""));
+					}
+				}
+			}
+			for (const secret of secrets) {
+				if (!secret) continue;
+				output.errorMessage = output.errorMessage
+					.replaceAll(JSON.stringify(secret).slice(1, -1), "[redacted]")
+					.replaceAll(secret, "[redacted]");
+			}
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
 		}
